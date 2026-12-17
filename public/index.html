@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f5f7fa">
+  <meta name="description" content="Check and submit community flood observations in Shah Alam, Selangor.">
+  <title>Banjir Shah Alam · Community flood map</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;650;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.css">
+  <link rel="stylesheet" href="/styles.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.js"></script>
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Banjir Shah Alam" id="home-link">
+      <span class="brand-mark" data-icon="waves"></span><span>Banjir<span class="brand-muted"> Shah Alam</span></span>
+    </a>
+    <div class="header-actions">
+      <button class="language" id="language-toggle" type="button"></button>
+      <button class="button primary" id="report-button" type="button"></button>
+    </div>
+  </header>
+  <main class="page">
+    <section class="intro" aria-labelledby="title">
+      <div><p class="region" id="region"></p><h1 id="title"></h1><p class="intro-copy" id="intro-copy"></p></div>
+      <div class="intro-actions"><button class="button secondary" id="share-map" type="button"></button></div>
+    </section>
+    <div id="demo-banner" class="demo-banner" hidden></div>
+    <section class="map-layout" aria-label="Flood observations">
+      <aside class="reports-panel" id="reports-panel">
+        <div class="panel-top">
+          <label class="search" for="search"><span data-icon="search"></span><input id="search" type="search" autocomplete="off"></label>
+          <div id="suggestions" class="suggestions" hidden></div>
+          <div id="tabs" class="tabs" aria-label="Report views"></div>
+          <div class="panel-heading"><h2 id="list-title"></h2><span id="count" class="count"></span></div>
+        </div>
+        <div class="reports" id="reports"></div>
+        <div class="source-card" id="official"></div>
+      </aside>
+      <div class="map-panel" id="map-panel">
+        <div class="map-canvas" id="map" aria-label="Map of the Shah Alam pilot area"></div>
+        <div class="map-fallback" id="map-fallback" hidden></div>
+        <div class="map-place" id="map-place"></div>
+        <div class="map-controls" id="map-controls"></div>
+        <div class="map-legend" id="map-legend"></div>
+        <div class="map-detail" id="map-detail" hidden></div>
+      </div>
+    </section>
+    <button class="button secondary mobile-view" id="mobile-view" type="button"></button>
+    <footer class="foot" id="footer"></footer>
+  </main>
+  <dialog id="dialog" class="modal"><div id="modal-body"></div></dialog>
+  <div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>
