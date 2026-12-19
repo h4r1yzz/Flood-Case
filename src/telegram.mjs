@@ -40,17 +40,17 @@ export async function processTelegram(update, deps) {
     await save({ step: 'location', submissionId: randomUUID(), attachmentKey: randomBytes(32).toString('hex') });
   };
 
-  if (languageChoice) {
-    await telegram('answerCallbackQuery', { callback_query_id: callback.id });
-    await store.setLanguage(chat.id, languageChoice);
-    if (!draft || draft.step === 'done') return startReport();
-    async function reviewReport(draft, fileId) {
+  async function reviewReport(draft, fileId) {
     const time = new Intl.DateTimeFormat(copy('en-MY', 'ms-MY'), { timeZone: 'Asia/Kuala_Lumpur', dateStyle: 'short', timeStyle: 'short' }).format(draft.observedAt);
     await send(`${copy('Review your report', 'Semak laporan anda')}\n${copy('Location', 'Lokasi')} ${draft.lat.toFixed(5)}, ${draft.lng.toFixed(5)}\n${copy('Depth', 'Kedalaman')} ${depths[draft.depth]}\n${copy('Observation time', 'Masa kejadian')} ${time} MYT${fileId ? `\n${copy('Photo attached', 'Gambar dilampirkan')}` : ''}`, inline([[button(draft, 'submit', copy('Submit report', 'Hantar laporan'))]]));
     await save({ ...draft, fileId, step: 'review' });
   }
 
-  if (draft.step === 'location') return send(originPrompt, locationKeyboard);
+  if (languageChoice) {
+    await telegram('answerCallbackQuery', { callback_query_id: callback.id });
+    await store.setLanguage(chat.id, languageChoice);
+    if (!draft || draft.step === 'done') return startReport();
+    if (draft.step === 'location') return send(originPrompt, locationKeyboard);
     return send(copy('Language set to English. You can continue your report.', 'Bahasa Melayu dipilih. Anda boleh teruskan laporan.'));
   }
   if (command === 'language') return chooseLanguage();
