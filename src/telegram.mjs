@@ -16,18 +16,18 @@ function button(draft, action, text) {
 }
 
 export async function processTelegram(update, deps) {
-  const { telegram, store, submit, photo, website, now = Date.now } = deps;
+  const { telegram, store, submit, photo, website, photos = true, now = Date.now } = deps;
   const message = update.message;
   const callback = update.callback_query;
   const chat = (message ?? callback?.message)?.chat;
   if (chat?.type !== 'private' || !Number.isSafeInteger(chat.id)) return;
-  const draft = store.get(chat.id, now());
+  const draft = await store.get(chat.id, now());
   const save = (value) => store.save(chat.id, value, now());
   const send = (text, reply_markup) => telegram('sendMessage', { chat_id: chat.id, text, reply_markup });
   const inline = (rows) => ({ inline_keyboard: rows });
   const command = message?.text?.match(/^\/(start|report|cancel|map|language)(?:@\w+)?(?:\s|$)/)?.[1];
   const languageChoice = callback?.data?.match(/^language:(en|ms)$/)?.[1];
-  const preferred = store.getLanguage(chat.id);
+  const preferred = await store.getLanguage(chat.id);
   const language = languageChoice ?? preferred ?? 'en';
   const copy = (english, malay) => language === 'ms' ? malay : english;
   const depths = { ...depthLabels, unknown: copy('Unsure', 'Tak pasti') };
@@ -37,20 +37,26 @@ export async function processTelegram(update, deps) {
   const chooseLanguage = () => send('Choose a language.\nPilih bahasa.', inline([[{ text: 'English', callback_data: 'language:en' }, { text: 'Bahasa Melayu (Malaysia)', callback_data: 'language:ms' }]]));
   const startReport = async () => {
     await send(originPrompt, locationKeyboard);
-    save({ step: 'location', submissionId: randomUUID(), attachmentKey: randomBytes(32).toString('hex') });
+    await save({ step: 'location', submissionId: randomUUID(), attachmentKey: randomBytes(32).toString('hex') });
   };
 
   if (languageChoice) {
     await telegram('answerCallbackQuery', { callback_query_id: callback.id });
-    store.setLanguage(chat.id, languageChoice);
+    await store.setLanguage(chat.id, languageChoice);
     if (!draft || draft.step === 'done') return startReport();
-    if (draft.step === 'location') return send(originPrompt, locationKeyboard);
+    async function reviewReport(draft, fileId) {
+    const time = new Intl.DateTimeFormat(copy('en-MY', 'ms-MY'), { timeZone: 'Asia/Kuala_Lumpur', dateStyle: 'short', timeStyle: 'short' }).format(draft.observedAt);
+    await send(`${copy('Review your report', 'Semak laporan anda')}\n${copy('Location', 'Lokasi')} ${draft.lat.toFixed(5)}, ${draft.lng.toFixed(5)}\n${copy('Depth', 'Kedalaman')} ${depths[draft.depth]}\n${copy('Observation time', 'Masa kejadian')} ${time} MYT${fileId ? `\n${copy('Photo attached', 'Gambar dilampirkan')}` : ''}`, inline([[button(draft, 'submit', copy('Submit report', 'Hantar laporan'))]]));
+    await save({ ...draft, fileId, step: 'review' });
+  }
+
+  if (draft.step === 'location') return send(originPrompt, locationKeyboard);
     return send(copy('Language set to English. You can continue your report.', 'Bahasa Melayu dipilih. Anda boleh teruskan laporan.'));
   }
   if (command === 'language') return chooseLanguage();
   if (command === 'map') return send(copy('Malaysia flood map', 'Peta banjir Malaysia'), mapLink);
   if (command === 'cancel') {
-    store.delete(chat.id);
+    await store.delete(chat.id);
     return send(copy('Draft cancelled. Send /report to start again.', 'Draf dibatalkan. Taip /report untuk mula semula.'), removeKeyboard);
   }
   if (command === 'report' || command === 'start') {
@@ -76,18 +82,19 @@ export async function processTelegram(update, deps) {
     }
     await send(copy('Location received', 'Lokasi diterima'), removeKeyboard);
     await send(copy('How deep was the floodwater?', 'Berapa dalam air banjir ketika itu?'), inline(Object.entries(depths).map(([key, label]) => [button(draft, key, label)])));
-    save({ ...draft, lat, lng, place: String(message.venue?.title ?? '').slice(0, 100), step: 'depth' });
+    await save({ ...draft, lat, lng, place: String(message.venue?.title ?? '').slice(0, 100), step: 'depth' });
     return;
   }
   if (draft.step === 'depth' && own(depths, action)) {
     await send(copy('When did you see the flooding?', 'Bila anda nampak banjir itu?'), inline([[button(draft, 'now', copy('Now', 'Sekarang'))], [button(draft, 'fifteen', copy('15 min ago', '15 minit yang lalu')), button(draft, 'hour', copy('1 h ago', '1 jam yang lalu'))]]));
-    save({ ...draft, depth: action, step: 'time' });
+    await save({ ...draft, depth: action, step: 'time' });
     return;
   }
   if (draft.step === 'time' && own(timeOptions, action)) {
     const observedAt = now() - timeOptions[action] * 60_000;
+    if (!photos) return reviewReport({ ...draft, observedAt });
     await send(copy('Send a photo if you have one. Only the review team can see it.', 'Jika ada, hantar sekeping gambar. Gambar ini hanya boleh dilihat oleh pasukan semakan.'), inline([[button(draft, 'skip', copy('Continue without a photo', 'Teruskan tanpa gambar'))]]));
-    save({ ...draft, observedAt, step: 'photo' });
+    await save({ ...draft, observedAt, step: 'photo' });
     return;
   }
   if (draft.step === 'photo' && (action === 'skip' || message?.photo?.length)) {
@@ -95,15 +102,12 @@ export async function processTelegram(update, deps) {
     const acceptable = images.filter((image) => !image.file_size || image.file_size <= 3 * 1024 * 1024);
     const fileId = acceptable.at(-1)?.file_id;
     if (images.length && !fileId) return send(copy('The photo is too large. Send a smaller photo or continue without it.', 'Saiz gambar terlalu besar. Hantar gambar yang lebih kecil atau teruskan tanpa gambar.'), inline([[button(draft, 'skip', copy('Continue without a photo', 'Teruskan tanpa gambar'))]]));
-    const time = new Intl.DateTimeFormat(copy('en-MY', 'ms-MY'), { timeZone: 'Asia/Kuala_Lumpur', dateStyle: 'short', timeStyle: 'short' }).format(draft.observedAt);
-    await send(`${copy('Review your report', 'Semak laporan anda')}\n${copy('Location', 'Lokasi')} ${draft.lat.toFixed(5)}, ${draft.lng.toFixed(5)}\n${copy('Depth', 'Kedalaman')} ${depths[draft.depth]}\n${copy('Observation time', 'Masa kejadian')} ${time} MYT${fileId ? `\n${copy('Photo attached', 'Gambar dilampirkan')}` : ''}`, inline([[button(draft, 'submit', copy('Submit report', 'Hantar laporan'))]]));
-    save({ ...draft, fileId, step: 'review' });
-    return;
+    return reviewReport(draft, fileId);
   }
   if (draft.step === 'review' && action === 'submit') {
     const { lat, lng, place, depth, observedAt, submissionId, attachmentKey, fileId } = draft;
     const receipt = draft.receipt ?? await submit({ lat, lng, place, depth, observedAt, submissionId, attachmentKey, kind: 'flood', method: 'pin', source: 'telegram' });
-    save({ ...draft, receipt });
+    await save({ ...draft, receipt });
     let photoFailed = false;
     if (fileId) {
       try { await photo(fileId, receipt, attachmentKey); }
@@ -111,7 +115,7 @@ export async function processTelegram(update, deps) {
     }
     await send(`${copy('Report received. Our review team will check it before it appears on the map.', 'Laporan anda sudah diterima. Pasukan kami akan menyemaknya sebelum laporan dipaparkan pada peta.')}\n\n${copy('Reference number', 'Nombor rujukan')} ${receipt}${photoFailed ? `\n\n${copy('The report was saved. The photo could not be attached.', 'Laporan sudah disimpan. Gambar tidak dapat dilampirkan.')}` : ''}`, mapLink);
     // Keep a receipt-only draft briefly so a repeated button cannot create another observation.
-    save({ submissionId, receipt, step: 'done' });
+    await save({ submissionId, receipt, step: 'done' });
     return;
   }
   if (!action) return send(copy('Use the buttons in the previous message, or send /cancel.', 'Gunakan butang dalam mesej sebelum ini, atau taip /cancel.'));
