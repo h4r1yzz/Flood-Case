@@ -98,11 +98,6 @@ function setText() {
   $('language-toggle').innerHTML = `${icon('globe')} ${tr('BM','EN')}`;
   $('language-toggle').ariaLabel = tr('Show Bahasa Melayu','Paparkan bahasa Inggeris');
   $('report-button').innerHTML = `${icon('plus')} ${tr('Report flood','Lapor banjir')}`;
-  $('region').innerHTML = `${icon('pin')} Malaysia`;
-  $('title').textContent = tr('Flood map','Peta banjir');
-  $('intro-copy').textContent = tr('Across Malaysia · Times shown in MYT','Seluruh Malaysia · Waktu Malaysia');
-  $('share-map').innerHTML = `${icon('share')} ${tr('Share map','Kongsi peta')}`;
-  $('share-map').ariaLabel = tr('Share map','Kongsi peta');
   $('search').placeholder = tr('Search cities and landmarks','Cari bandar dan mercu tanda');
   $('search').ariaLabel = tr('Search a street or landmark','Cari jalan atau mercu tanda');
   $('map-place').innerHTML = `${icon('layers')} ${tr('Nationwide coverage','Liputan seluruh negara')}`;
@@ -127,7 +122,13 @@ async function loadRows() {
   try {
     const data = await api(`/api/incidents?view=${view}`);
     if (generation !== retrieval) return;
-    rows = data.incidents;
+    let incidents = data.incidents;
+    if (!incidents.length) {
+      const { locations } = await api('/api/simulated-incidents');
+      if (generation !== retrieval) return;
+      incidents = locations.map(row => ({ ...row, simulated: true }));
+    }
+    rows = incidents;
     if (selected) {
       const previous = selected;
       const current = rows.find((row) => row.id === previous.id);
@@ -142,18 +143,19 @@ async function loadRows() {
   render();
 }
 function shownRows() {
-  return rows.filter((row) => (view === 'history' || (row.cleared_at ?? row.observed_at) >= Date.now() - sixHours) &&
+  return rows.filter((row) => (row.simulated || view === 'history' || (row.cleared_at ?? row.observed_at) >= Date.now() - sixHours) &&
     (!area || Math.hypot(row.lat-area[1],row.lng-area[2]) < 0.014));
 }
 function render() {
   const visible = shownRows();
+  $('map-place').textContent = rows.some(row => row.simulated) ? tr('Simulation','Simulasi') : tr('Nationwide coverage','Liputan seluruh negara');
   $('tabs').innerHTML = [['recent',tr('Recent','Terkini')],['history',tr('History','Sejarah')]].map(([key,label]) => `<button type="button" data-view="${key}" aria-pressed="${view===key}">${label}</button>`).join('');
   $('list-title').textContent = area ? area[0] : view === 'history' ? tr('Report history','Sejarah laporan') : tr('Recent reports','Laporan terkini');
   $('count').textContent = `${visible.length}`;
   if (status === 'loading') $('reports').innerHTML = `<div class="empty" role="status">${tr('Loading reports…','Memuatkan laporan…')}</div>`;
   else if (status === 'error') $('reports').innerHTML = `<div class="empty"><strong>${tr('Reports are temporarily unavailable','Laporan tidak tersedia buat sementara waktu')}</strong><button class="text-button" id="retry-reports">${tr('Try again','Cuba lagi')}</button></div>`;
   else if (!visible.length) $('reports').innerHTML = `<div class="empty"><strong>${view === 'recent' ? tr('No recent reports in this area','Tiada laporan terkini di kawasan ini') : tr('No reports in the past 30 days','Tiada laporan dalam 30 hari lalu')}</strong><p>${tr('Share a location and the estimated depth if you see flooding.','Kongsi lokasi dan anggaran kedalaman jika anda melihat banjir.')}</p><button class="text-button" id="empty-report">${tr('Report a flooded spot','Lapor lokasi banjir')}</button></div>`;
-  else $('reports').innerHTML = visible.map((row) => `<button type="button" data-incident="${esc(row.id)}" class="report-card${selected?.id===row.id?' selected':''}"><span class="card-top">${badge(row)}<span>${esc(relative(row.cleared_at ?? row.observed_at))}</span></span><span class="card-title">${esc(row.place)}</span><span class="card-sub"><span>${tr('Community observation','Pemerhatian komuniti')}</span><span>${row.report_count} ${tr(row.report_count === 1 ? 'report' : 'reports','laporan')}</span></span></button>`).join('');
+  else $('reports').innerHTML = visible.map((row) => `<button type="button" data-incident="${esc(row.id)}" class="report-card${selected?.id===row.id?' selected':''}"><span class="card-top">${badge(row)}<span>${row.simulated ? '' : esc(relative(row.cleared_at ?? row.observed_at))}</span></span><span class="card-title">${esc(row.place)}</span><span class="card-sub"><span>${row.simulated ? tr('Simulation','Simulasi') : tr('Community observation','Pemerhatian komuniti')}</span><span>${row.simulated ? '' : `${row.report_count} ${tr(row.report_count === 1 ? 'report' : 'reports','laporan')}`}</span></span></button>`).join('');
   syncMarkers(visible);
   renderDetail();
 }
@@ -248,6 +250,7 @@ function openIncident(row) {
 }
 function detailContents() {
   const row = selected;
+  if (row.simulated) return `${badge(row)}<h2>${esc(row.place)}</h2><p>${tr('Simulation','Simulasi')}</p>`;
   return `${badge(row)}<h2>${esc(row.place)}</h2><p>${tr('Observed','Diperhatikan')} ${esc(formatTime(row.observed_at))} · ${esc(depthLabel(row.depth))}</p>${row.cleared_at ? `<p>${tr('Reported receded','Dilaporkan surut')} ${esc(formatTime(row.cleared_at))}</p>` : ''}<p>${row.report_count} ${tr(row.report_count === 1 ? 'community report' : 'community reports','laporan komuniti')}</p><div class="detail-actions"><button id="share-incident" class="button secondary">${icon('share')} ${tr('Share','Kongsi')}</button><button id="confirm-incident" class="button secondary">${tr('Still flooded','Masih banjir')}</button><button id="clear-incident" class="button secondary">${tr('Water receded','Air surut')}</button></div>`;
 }
 function renderDetail() {
@@ -433,7 +436,6 @@ function exportIncidents(incidents) {
 document.querySelectorAll('[data-icon]').forEach((item)=>item.innerHTML=icon(item.dataset.icon));
 $('language-toggle').onclick = () => { language = tr('ms','en'); pref('banjir-language',language); setText(); };
 $('report-button').onclick = () => openReport();
-$('share-map').onclick = () => share();
 $('mobile-view').onclick = () => { $('map-panel').parentElement.classList.toggle('list-only'); setMobileLabel(); map?.resize(); };
 $('search').oninput = () => {
   const query = $('search').value.trim().toLowerCase();

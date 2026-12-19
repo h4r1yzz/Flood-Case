@@ -226,9 +226,10 @@ export default {
       const { method } = request;
       if (method === 'POST' && request.headers.has('origin') && request.headers.get('origin') !== url.origin) throw new HttpError(403, 'Open the app to submit.');
       if (pathname === '/api/session' && method === 'GET') return json({ photos: Boolean(env.BUCKET), moderator: Boolean(moderator(request, env)), signedIn: Boolean(request.headers.get('oai-authenticated-user-id')) });
-      if (pathname === '/api/samples' && method === 'GET') {
-        if (!env.hasSamples || !(await env.DB.prepare("SELECT to_regclass('public.demo_locations') AS name").first())?.name) return json({ locations: [] });
-        const { results } = await env.DB.prepare('SELECT id,place,lat,lng,depth,minutes_ago,report_count,status FROM demo_locations ORDER BY minutes_ago').all();
+      if (pathname === '/api/simulated-incidents' && method === 'GET') {
+        const { results } = await env.DB.prepare(`SELECT id, place, lat, lng, depth, 'active' AS status,
+          observed_at, 0 AS report_count FROM incidents WHERE status = 'hidden'
+          AND id IN ('e0935fbd-2eef-47c1-8a66-096122b99dc3', '1d1fef72-b1a5-424b-802e-3f5e7d0898f4', '90e5312f-c774-4558-9cc3-2a30838af229', 'cb4e841a-eb6e-40ec-8846-0c30d9549d78', '0f798f0a-2a72-440f-b999-b5019b39efca') ORDER BY id`).all();
         return json({ locations: results });
       }
       if (pathname === '/api/incidents' && method === 'GET') return await list(url, env.DB);

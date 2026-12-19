@@ -33,12 +33,6 @@ button,input,select,textarea{font:inherit} button{cursor:pointer} button:disable
 .header-actions .language { color: white; background: transparent; border: 1px solid #527079; border-radius: 24px; }
 .page { max-width: none; padding: 22px 3vw 14px; }
 .region { display: none; }
-.intro { align-items: center; margin-bottom: 16px; }
-.intro h1 { font-size: 34px; letter-spacing: -.045em; }
-.intro-copy { font-size: .9rem; margin-top: 3px; }
-.intro-actions .button { border-radius: 24px; }
-.demo-banner { color: #724106; background: #fff4d8; border-color: #f1d598; padding: 8px 16px; }
-.demo-banner button { color: #633e0d; }
 .map-layout { border-radius: 20px; box-shadow: var(--shadow); }
 .panel-top { padding: 18px 18px 0; }
 .search { background: #f3f7f7; border-radius: 12px; }
@@ -59,18 +53,13 @@ button,input,select,textarea{font:inherit} button{cursor:pointer} button:disable
 .source-card { background: #f6faf9; }
 .field input, .field select { min-height: 44px; }
 @media (min-width: 761px) {
-  .map-layout { grid-template-columns: clamp(310px, 28vw, 410px) 1fr; min-height: 500px; height: calc(100dvh - 222px); }
-  .demo-banner:not([hidden]) + .map-layout { height: calc(100dvh - 280px); }
+  .map-layout { grid-template-columns: clamp(310px, 28vw, 410px) 1fr; min-height: 500px; height: calc(100dvh - 148px); }
 }
 @media (max-width: 760px) {
   .page { padding: 14px 10px; }
-  .intro h1 { font-size: 26px; }
-  .intro-actions { padding: 0; }
   .topbar { height: 60px; }
   .header-actions .primary { padding-inline: 10px; }
   .brand { font-size: 16px; }
-  .demo-banner { align-items: center; font-size: 13px; padding: 8px; }
-  .demo-banner button { max-width: 38%; }
   .map-panel { height: 43dvh; min-height: 295px; }
   .map-legend { font-size: 11px; padding: 7px; }
   .mobile-view { position: sticky; bottom: 12px; z-index: 4; margin-inline: auto; box-shadow: 0 4px 18px #15323429; }
