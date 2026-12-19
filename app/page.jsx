@@ -17,7 +17,6 @@ export default function Home() {
           <div><p className="region" id="region"></p><h1 id="title"></h1><p className="intro-copy" id="intro-copy"></p></div>
           <div className="intro-actions"><button className="button secondary" id="share-map" type="button"></button></div>
         </section>
-        <div id="demo-banner" className="demo-banner" hidden></div>
         <section className="map-layout" aria-label="Flood observations">
           <aside className="reports-panel" id="reports-panel">
             <div className="panel-top">
