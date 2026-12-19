@@ -109,14 +109,42 @@ async function publishObservation(db, observation) {
 const projection = `id, place, lat, lng, depth, status, first_at, observed_at, cleared_at, version,
   (SELECT COUNT(*) FROM observations o WHERE o.incident_id=i.id AND o.status='accepted' AND o.kind='flood') AS report_count,
   (SELECT o.id FROM observations o WHERE o.incident_id=i.id AND o.status='accepted'
-    AND o.kind='flood' AND o.photo=2 ORDER BY o.observed_at DESC, o.id LIMIT 1) AS photo_id`;
+    AND o.kind='flood' AND o.photo=2 ORDER BY o.observed_at DESC, o.id LIMIT 1) AS photo_id,
+  (SELECT o.note FROM observations o WHERE o.incident_id=i.id AND o.status='accepted'
+    AND o.note <> '' ORDER BY o.observed_at DESC, o.id DESC LIMIT 1) AS note,
+  (SELECT o.source FROM observations o WHERE o.incident_id=i.id AND o.status='accepted'
+    ORDER BY o.observed_at DESC, o.id DESC LIMIT 1) AS source,
+  (SELECT o.method FROM observations o WHERE o.incident_id=i.id AND o.status='accepted'
+    ORDER BY o.observed_at DESC, o.id DESC LIMIT 1) AS method,
+  (SELECT o.accuracy FROM observations o WHERE o.incident_id=i.id AND o.status='accepted'
+    ORDER BY o.observed_at DESC, o.id DESC LIMIT 1) AS accuracy,
+  (SELECT o.received_at FROM observations o WHERE o.incident_id=i.id AND o.status='accepted'
+    ORDER BY o.received_at DESC, o.id DESC LIMIT 1) AS received_at`;
+
+function publicObservation(row) {
+  return {
+    id: row.id,
+    kind: row.kind,
+    depth: row.depth,
+    note: row.note,
+    method: row.method,
+    accuracy: row.accuracy,
+    source: row.source,
+    observed_at: row.observed_at,
+    received_at: row.received_at,
+    photo_id: row.photo === 2 ? row.id : null,
+  };
+}
 
 async function list(url, db) {
   await publishPending(db);
   const id = url.searchParams.get('id');
   if (id) {
     const incident = await db.prepare(`SELECT ${projection} FROM incidents i WHERE id=? AND status!='hidden'`).bind(id).first();
-    return incident ? json(incident) : json({ error: 'Report unavailable.' }, 404);
+    if (!incident) return json({ error: 'Report unavailable.' }, 404);
+    const { results } = await db.prepare(`SELECT id, kind, depth, note, method, accuracy, source, observed_at, received_at, photo
+      FROM observations WHERE incident_id=? AND status='accepted' ORDER BY observed_at DESC, received_at DESC, id DESC`).bind(id).all();
+    return json({ ...incident, observations: results.map(publicObservation) });
   }
   const now = Date.now();
   const history = url.searchParams.get('view') === 'history';
@@ -152,7 +180,8 @@ async function submit(request, db) {
   const record = await db.prepare('SELECT * FROM observations WHERE submission_id=?').bind(input.submissionId).first();
   if (record.payload_hash !== payloadHash || record.attachment_hash !== attachmentHash) throw new HttpError(409, 'A different report already used this receipt.');
   await publishObservation(db, record);
-  return json({ receipt: record.id }, 201);
+  const published = await db.prepare('SELECT incident_id FROM observations WHERE id=?').bind(record.id).first();
+  return json({ receipt: record.id, incidentId: published?.incident_id || target }, 201);
 }
 
 function cleanPhoto(bytes) {

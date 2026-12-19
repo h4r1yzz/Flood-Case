@@ -78,8 +78,13 @@ export async function processTelegram(update, deps) {
 
   async function reviewReport(draft, fileId) {
     const time = new Intl.DateTimeFormat(copy('en-MY', 'ms-MY'), { timeZone: 'Asia/Kuala_Lumpur', dateStyle: 'short', timeStyle: 'short' }).format(draft.observedAt);
-    await send(`${copy('Review your report', 'Semak laporan anda')}\n${copy('Location', 'Lokasi')} ${draft.place || `${draft.lat.toFixed(5)}, ${draft.lng.toFixed(5)}`}\n${copy('Depth', 'Kedalaman')} ${depths[draft.depth]}\n${copy('Observation time', 'Masa kejadian')} ${time} MYT${fileId ? `\n${copy('Photo attached', 'Gambar dilampirkan')}` : ''}`, inline([[button(draft, 'submit', copy('Submit report', 'Hantar laporan'))]]));
+    await send(`${copy('Review your report', 'Semak laporan anda')}\n${copy('Location', 'Lokasi')} ${draft.place || `${draft.lat.toFixed(5)}, ${draft.lng.toFixed(5)}`}\n${copy('Depth', 'Kedalaman')} ${depths[draft.depth]}\n${copy('Observation time', 'Masa kejadian')} ${time} MYT${draft.note ? `\n${copy('Note', 'Nota')} ${draft.note}` : ''}${fileId ? `\n${copy('Photo attached', 'Gambar dilampirkan')}` : ''}`, inline([[button(draft, 'submit', copy('Submit report', 'Hantar laporan'))]]));
     await save({ ...draft, fileId, step: 'review' });
+  }
+
+  async function askNote(draft, fileId) {
+    await send(copy('Add a short note if you can, such as the nearest junction or whether cars can pass. Or continue without a note.', 'Jika boleh, tambah nota ringkas seperti persimpangan terdekat atau sama ada kereta boleh lalu. Atau teruskan tanpa nota.'), inline([[button(draft, 'skipnote', copy('Continue without a note', 'Teruskan tanpa nota'))]]));
+    await save({ ...draft, fileId, step: 'note' });
   }
 
   if (languageChoice) {
@@ -158,7 +163,7 @@ export async function processTelegram(update, deps) {
   }
   if (draft.step === 'time' && own(timeOptions, action)) {
     const observedAt = now() - timeOptions[action] * 60_000;
-    if (!photos) return reviewReport({ ...draft, observedAt });
+    if (!photos) return askNote({ ...draft, observedAt });
     await send(copy('Send a photo if you have one. It may appear publicly with your report.', 'Jika ada, hantar sekeping gambar. Gambar boleh dipaparkan bersama laporan anda.'), inline([[button(draft, 'skip', copy('Continue without a photo', 'Teruskan tanpa gambar'))]]));
     await save({ ...draft, observedAt, publishPhoto: true, step: 'photo' });
     return;
@@ -168,11 +173,15 @@ export async function processTelegram(update, deps) {
     const acceptable = images.filter((image) => !image.file_size || image.file_size <= 3 * 1024 * 1024);
     const fileId = acceptable.at(-1)?.file_id;
     if (images.length && !fileId) return send(copy('The photo is too large. Send a smaller photo or continue without it.', 'Saiz gambar terlalu besar. Hantar gambar yang lebih kecil atau teruskan tanpa gambar.'), inline([[button(draft, 'skip', copy('Continue without a photo', 'Teruskan tanpa gambar'))]]));
-    return reviewReport(draft, fileId);
+    return askNote(draft, fileId);
+  }
+  if (draft.step === 'note' && (action === 'skipnote' || message?.text?.trim())) {
+    const note = action === 'skipnote' ? '' : message.text.trim().slice(0, 300);
+    return reviewReport({ ...draft, note }, draft.fileId);
   }
   if (draft.step === 'review' && action === 'submit') {
-    const { lat, lng, place, depth, observedAt, submissionId, attachmentKey, fileId } = draft;
-    const receipt = draft.receipt ?? await submit({ lat, lng, place, depth, observedAt, submissionId, attachmentKey, kind: 'flood', method: 'pin', source: 'telegram' });
+    const { lat, lng, place, depth, observedAt, submissionId, attachmentKey, fileId, note } = draft;
+    const receipt = draft.receipt ?? await submit({ lat, lng, place, depth, observedAt, submissionId, attachmentKey, note: note || '', kind: 'flood', method: 'pin', source: 'telegram' });
     await save({ ...draft, receipt });
     let photoFailed = false;
     if (fileId) {
