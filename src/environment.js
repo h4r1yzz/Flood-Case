@@ -7,11 +7,12 @@ import { join, resolve } from 'node:path';
 
 export async function createEnvironment() {
   const directory = resolve(process.env.BANJIR_DATA_DIR || '.local');
-  await mkdir(join(directory, 'photos'), { recursive: true });
+  const hosted = process.env.VERCEL === '1';
   const databaseUrl = process.env.SUPABASE_DATABASE_URL;
-  if ((process.env.BANJIR_REQUIRE_SUPABASE === '1' || process.env.npm_lifecycle_event === 'dev:supabase') && !databaseUrl) {
-    throw new Error('Set SUPABASE_DATABASE_URL in .env.supabase before starting.');
+  if ((hosted || process.env.npm_lifecycle_event === 'dev:supabase') && !databaseUrl) {
+    throw new Error('Set SUPABASE_DATABASE_URL in .env.local before starting.');
   }
+  if (!hosted) await mkdir(join(directory, 'photos'), { recursive: true });
   const sqlite = databaseUrl ? null : new DatabaseSync(join(directory, 'banjir.sqlite'));
   sqlite?.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;');
   if (sqlite && !sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='incidents'").get()) {
@@ -43,7 +44,7 @@ export async function createEnvironment() {
         }
       },
     },
-    BUCKET: {
+    BUCKET: hosted ? undefined : {
       async put(key, data, options) {
         await writeFile(join(directory, 'photos', key), Buffer.from(data));
         await writeFile(join(directory, 'photos', `${key}.type`), options.httpMetadata.contentType);
