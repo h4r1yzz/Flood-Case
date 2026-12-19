@@ -6,6 +6,13 @@ const params = new URLSearchParams(location.search);
 const center = [109.6, 4.3];
 const sixHours = 6 * 60 * 60_000;
 const timeZone = 'Asia/Kuala_Lumpur';
+const sampleStories = {
+  'Kuala Lumpur': { depth: 'medium', minutesAgo: 38, reportCount: 4, status: 'active', note: ['Water covering the lane beside Jalan Tun Razak after heavy rain.', 'Air meliputi lorong di tepi Jalan Tun Razak selepas hujan lebat.'] },
+  'Kuching, Sarawak': { depth: 'shallow', minutesAgo: 75, reportCount: 2, status: 'active', note: ['Ponding across the junction near the waterfront.', 'Air bertakung di persimpangan berhampiran kawasan tepian air.'] },
+  'Kota Kinabalu, Sabah': { depth: 'deep', minutesAgo: 118, reportCount: 3, status: 'active', note: ['Knee-deep water along the coastal road. Cars are turning back.', 'Air paras lutut di sepanjang jalan pantai. Kereta berpatah balik.'] },
+  'George Town, Pulau Pinang': { depth: 'medium', minutesAgo: 185, clearedMinutesAgo: 40, reportCount: 2, status: 'cleared', note: ['Floodwater along Lebuh Chulia has receded.', 'Air banjir di sepanjang Lebuh Chulia sudah surut.'] },
+  'Johor Bahru, Johor': { depth: 'shallow', minutesAgo: 25, reportCount: 5, status: 'active', note: ['Ankle-deep water at the city-centre junction. The road is still open.', 'Air paras buku lali di persimpangan pusat bandar. Jalan masih dibuka.'] },
+};
 const places = [
   ['Kuala Lumpur', 3.139, 101.687], ['George Town, Pulau Pinang', 5.414, 100.329],
   ['Alor Setar, Kedah', 6.124, 100.367], ['Kangar, Perlis', 6.441, 100.198],
@@ -125,7 +132,7 @@ async function loadRows() {
     if (!incidents.length) {
       const { locations } = await api('/api/simulated-incidents');
       if (generation !== retrieval) return;
-      incidents = locations.map(row => ({ ...row, simulated: true }));
+      incidents = locations.map(inventSample);
     }
     rows = incidents;
     if (selected) {
@@ -141,6 +148,19 @@ async function loadRows() {
   }
   render();
 }
+function inventSample(row) {
+  const story = sampleStories[row.place] ?? { depth: row.depth || 'unknown', minutesAgo: 45, reportCount: 1, status: 'active', note: ['Standing water reported at this location.', 'Air bertakung dilaporkan di lokasi ini.'] };
+  return {
+    ...row,
+    simulated: true,
+    depth: story.depth,
+    status: story.status,
+    observed_at: Date.now() - story.minutesAgo * 60_000,
+    cleared_at: story.clearedMinutesAgo == null ? null : Date.now() - story.clearedMinutesAgo * 60_000,
+    report_count: story.reportCount,
+    note: story.note,
+  };
+}
 function shownRows() {
   return rows.filter((row) => (row.simulated || view === 'history' || (row.cleared_at ?? row.observed_at) >= Date.now() - sixHours) &&
     (!area || Math.hypot(row.lat-area[1],row.lng-area[2]) < 0.014));
@@ -148,14 +168,14 @@ function shownRows() {
 function render() {
   const visible = shownRows();
   const presenting = rows.some(row => row.simulated);
-  $('map-place').textContent = tr('Nationwide coverage','Liputan seluruh negara');
+  $('map-place').textContent = presenting ? tr('Presentation demo','Demo pembentangan') : tr('Nationwide coverage','Liputan seluruh negara');
   $('tabs').innerHTML = [['recent',tr('Recent','Terkini')],['history',tr('History','Sejarah')]].map(([key,label]) => `<button type="button" data-view="${key}" aria-pressed="${view===key}">${label}</button>`).join('');
   $('list-title').textContent = area ? area[0] : view === 'history' ? tr('Report history','Sejarah laporan') : presenting ? tr('Locations','Lokasi') : tr('Recent reports','Laporan terkini');
   $('count').textContent = `${visible.length}`;
   if (status === 'loading') $('reports').innerHTML = `<div class="empty" role="status">${tr('Loading reports…','Memuatkan laporan…')}</div>`;
   else if (status === 'error') $('reports').innerHTML = `<div class="empty"><strong>${tr('Reports are temporarily unavailable','Laporan tidak tersedia buat sementara waktu')}</strong><button class="text-button" id="retry-reports">${tr('Try again','Cuba lagi')}</button></div>`;
   else if (!visible.length) $('reports').innerHTML = `<div class="empty"><strong>${view === 'recent' ? tr('No recent reports in this area','Tiada laporan terkini di kawasan ini') : tr('No reports in the past 30 days','Tiada laporan dalam 30 hari lalu')}</strong><p>${tr('Share a location and the estimated depth if you see flooding.','Kongsi lokasi dan anggaran kedalaman jika anda melihat banjir.')}</p><button class="text-button" id="empty-report">${tr('Report a flooded spot','Lapor lokasi banjir')}</button></div>`;
-  else $('reports').innerHTML = visible.map((row) => `<button type="button" data-incident="${esc(row.id)}" class="report-card${selected?.id===row.id?' selected':''}"><span class="card-top">${badge(row)}<span>${row.simulated ? '' : esc(relative(row.cleared_at ?? row.observed_at))}</span></span><span class="card-title">${esc(row.place)}</span><span class="card-sub"><span>${row.simulated ? '' : tr('Community observation','Pemerhatian komuniti')}</span><span>${row.simulated ? '' : `${row.report_count} ${tr(row.report_count === 1 ? 'report' : 'reports','laporan')}`}</span></span></button>`).join('');
+  else $('reports').innerHTML = visible.map((row) => `<button type="button" data-incident="${esc(row.id)}" class="report-card${selected?.id===row.id?' selected':''}"><span class="card-top">${badge(row)}<span>${esc(relative(row.cleared_at ?? row.observed_at))}</span></span><span class="card-title">${esc(row.place)}</span><span class="card-sub"><span>${tr('Community observation','Pemerhatian komuniti')}</span><span>${row.report_count} ${tr(row.report_count === 1 ? 'report' : 'reports','laporan')}</span></span></button>`).join('');
   syncMarkers(visible);
   renderDetail();
 }
@@ -250,9 +270,10 @@ function openIncident(row) {
 }
 function detailContents() {
   const row = selected;
-  if (row.simulated) return `${badge(row)}<h2>${esc(row.place)}</h2>`;
+  const note = Array.isArray(row.note) ? `<p>${esc(tr(row.note[0], row.note[1]))}</p>` : '';
+  const actions = row.simulated ? '' : `<div class="detail-actions"><button id="share-incident" class="button secondary">${icon('share')} ${tr('Share','Kongsi')}</button><button id="confirm-incident" class="button secondary">${tr('Still flooded','Masih banjir')}</button><button id="clear-incident" class="button secondary">${tr('Water receded','Air surut')}</button></div>`;
   const photo = row.photo_id ? `<img class="incident-photo" src="/api/incident-photos/${encodeURIComponent(row.photo_id)}" alt="${esc(tr('Flood report photo','Foto laporan banjir'))}" loading="lazy" style="display:block;width:100%;max-height:180px;object-fit:contain">` : '';
-  return `${badge(row)}<h2>${esc(row.place)}</h2><p>${tr('Observed','Diperhatikan')} ${esc(formatTime(row.observed_at))} · ${esc(depthLabel(row.depth))}</p>${row.cleared_at ? `<p>${tr('Reported receded','Dilaporkan surut')} ${esc(formatTime(row.cleared_at))}</p>` : ''}${photo}<p>${row.report_count} ${tr(row.report_count === 1 ? 'community report' : 'community reports','laporan komuniti')}</p><div class="detail-actions"><button id="share-incident" class="button secondary">${icon('share')} ${tr('Share','Kongsi')}</button><button id="confirm-incident" class="button secondary">${tr('Still flooded','Masih banjir')}</button><button id="clear-incident" class="button secondary">${tr('Water receded','Air surut')}</button></div>`;
+  return `${badge(row)}<h2>${esc(row.place)}</h2><p>${tr('Observed','Diperhatikan')} ${esc(formatTime(row.observed_at))} · ${esc(depthLabel(row.depth))}</p>${row.cleared_at ? `<p>${tr('Reported receded','Dilaporkan surut')} ${esc(formatTime(row.cleared_at))}</p>` : ''}${note}${photo}<p>${row.report_count} ${tr(row.report_count === 1 ? 'community report' : 'community reports','laporan komuniti')}</p>${actions}`;
 }
 function renderDetail() {
   $('map-detail').hidden = !selected;
