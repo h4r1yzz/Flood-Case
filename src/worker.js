@@ -1,4 +1,6 @@
 import { isMalaysiaLocation } from '../public/malaysia.mjs';
+import { searchGazetteer } from './gazetteer.mjs';
+import { placeName } from './place-name.mjs';
 
 const sixHours = 6 * 60 * 60 * 1000;
 const month = 30 * 24 * 60 * 60 * 1000;
@@ -12,15 +14,6 @@ class HttpError extends Error {
 
 function json(data, status = 200) {
   return Response.json(data, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
-}
-
-function moderator(request, env) {
-  if (env.LOCAL_DEV === '1') return 'local-moderator';
-  const id = request.headers.get('oai-authenticated-user-id');
-  const email = request.headers.get('oai-authenticated-user-email')?.toLowerCase();
-  const allowlist = (env.MODERATOR_EMAILS ?? '').toLowerCase().split(',').map((entry) => entry.trim());
-  const ids = (env.MODERATOR_IDS ?? '').split(',').map((entry) => entry.trim());
-  return id && (ids.includes(id) || (email && allowlist.includes(email))) ? id : null;
 }
 
 async function readBytes(request, limit) {
@@ -62,12 +55,64 @@ function publicCoordinates(lat, lng) {
   return [Number(lat.toFixed(3)), Number(lng.toFixed(3))];
 }
 
+function metres(a, b) {
+  return 111_000 * Math.hypot(a.lat - b.lat, (a.lng - b.lng) * 0.9985);
+}
+
+async function publishPending(db) {
+  const { results } = await db.prepare("SELECT * FROM observations WHERE status='pending' ORDER BY received_at").all();
+  for (const observation of results) await publishObservation(db, observation);
+}
+
+async function publishObservation(db, observation) {
+  const claimed = await db.prepare("UPDATE observations SET status='accepted' WHERE id=? AND status='pending'").bind(observation.id).run();
+  if (!claimed.meta.changes) return;
+
+  if (observation.kind === 'clear') {
+    const existing = observation.incident_id
+      ? await db.prepare("SELECT * FROM incidents WHERE id=? AND status!='hidden'").bind(observation.incident_id).first()
+      : null;
+    if (existing && existing.status !== 'cleared' && observation.observed_at >= existing.observed_at) {
+      await db.prepare("UPDATE incidents SET status='cleared', cleared_at=?, version=version+1 WHERE id=?").bind(observation.observed_at, existing.id).run();
+    }
+    return;
+  }
+
+  const [publicLat, publicLng] = publicCoordinates(observation.lat, observation.lng);
+  let existing = observation.incident_id
+    ? await db.prepare("SELECT * FROM incidents WHERE id=? AND status!='hidden'").bind(observation.incident_id).first()
+    : null;
+  if (!existing) {
+    const { results } = await db.prepare("SELECT * FROM incidents WHERE status!='hidden'").all();
+    existing = results
+      .filter((row) => metres(row, { lat: publicLat, lng: publicLng }) <= 100 && Math.abs(row.observed_at - observation.observed_at) <= 2 * 3600_000)
+      .sort((a, b) => metres(a, { lat: publicLat, lng: publicLng }) - metres(b, { lat: publicLat, lng: publicLng }))[0] ?? null;
+  }
+
+  if (existing) {
+    const when = observation.observed_at;
+    const reopen = existing.status === 'cleared' && when > (existing.cleared_at ?? 0);
+    const depth = observation.depth === 'unknown' ? existing.depth : existing.depth === 'unknown' || reopen ? observation.depth : observation.depth === existing.depth ? existing.depth : 'mixed';
+    await db.prepare(`UPDATE incidents SET first_at=min(first_at,?),observed_at=max(observed_at,?),depth=?,status=?,cleared_at=?,version=version+1 WHERE id=?`)
+      .bind(when, when, depth, reopen ? 'active' : existing.status, reopen ? null : existing.cleared_at, existing.id).run();
+    await db.prepare('UPDATE observations SET incident_id=? WHERE id=?').bind(existing.id, observation.id).run();
+    return;
+  }
+
+  const incident = crypto.randomUUID();
+  const place = string(observation.place, 100) || await placeName(publicLat, publicLng);
+  await db.prepare('INSERT INTO incidents (id,place,lat,lng,depth,first_at,observed_at) VALUES (?,?,?,?,?,?,?)')
+    .bind(incident, place, publicLat, publicLng, observation.depth, observation.observed_at, observation.observed_at).run();
+  await db.prepare('UPDATE observations SET incident_id=? WHERE id=?').bind(incident, observation.id).run();
+}
+
 const projection = `id, place, lat, lng, depth, status, first_at, observed_at, cleared_at, version,
   (SELECT COUNT(*) FROM observations o WHERE o.incident_id=i.id AND o.status='accepted' AND o.kind='flood') AS report_count,
   (SELECT o.id FROM observations o WHERE o.incident_id=i.id AND o.status='accepted'
     AND o.kind='flood' AND o.photo=2 ORDER BY o.observed_at DESC, o.id LIMIT 1) AS photo_id`;
 
 async function list(url, db) {
+  await publishPending(db);
   const id = url.searchParams.get('id');
   if (id) {
     const incident = await db.prepare(`SELECT ${projection} FROM incidents i WHERE id=? AND status!='hidden'`).bind(id).first();
@@ -104,8 +149,9 @@ async function submit(request, db) {
   await db.prepare(`INSERT INTO observations (id,submission_id,payload_hash,attachment_hash,incident_id,kind,lat,lng,place,depth,note,method,accuracy,source,observed_at,received_at)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(submission_id) DO NOTHING`)
     .bind(crypto.randomUUID(), input.submissionId, payloadHash, attachmentHash, target, kind, input.lat, input.lng, place, depth, note, method, accuracy, source, observedAt, now).run();
-  const record = await db.prepare('SELECT id,payload_hash,attachment_hash FROM observations WHERE submission_id=?').bind(input.submissionId).first();
+  const record = await db.prepare('SELECT * FROM observations WHERE submission_id=?').bind(input.submissionId).first();
   if (record.payload_hash !== payloadHash || record.attachment_hash !== attachmentHash) throw new HttpError(409, 'A different report already used this receipt.');
+  await publishObservation(db, record);
   return json({ receipt: record.id }, 201);
 }
 
@@ -136,68 +182,11 @@ async function attach(request, env, id) {
   const key = request.headers.get('x-attachment-key');
   if (!key || !env.BUCKET) throw new HttpError(env.BUCKET ? 403 : 503, 'Photo upload is unavailable.');
   const entry = await env.DB.prepare('SELECT attachment_hash,received_at,status FROM observations WHERE id=?').bind(id).first();
-  if (!entry || entry.status !== 'pending' || entry.attachment_hash !== await sha(key) || entry.received_at < Date.now() - sixHours) throw new HttpError(403, 'Photo upload link has expired.');
+  if (!entry || !['pending', 'accepted'].includes(entry.status) || entry.attachment_hash !== await sha(key) || entry.received_at < Date.now() - sixHours) throw new HttpError(403, 'Photo upload link has expired.');
   const image = cleanPhoto(await readBytes(request, photoLimit));
-  // 1 is review-only. 2 is eligible for publication after approval.
-  const visibility = request.headers.get('x-photo-publication') === 'approved' ? 2 : 1;
-  const objectKey = visibility === 2 ? `publishable-${id}` : id;
-  await env.BUCKET.put(objectKey, image, { httpMetadata: { contentType: 'image/jpeg' } });
-  await env.DB.prepare("UPDATE observations SET photo=? WHERE id=? AND status='pending'").bind(visibility, id).run();
+  await env.BUCKET.put(`publishable-${id}`, image, { httpMetadata: { contentType: 'image/jpeg' } });
+  await env.DB.prepare("UPDATE observations SET photo=2 WHERE id=? AND status IN ('pending','accepted')").bind(id).run();
   return json({ uploaded: true });
-}
-
-async function queue(db) {
-  const pending = await db.prepare("SELECT id,incident_id,kind,lat,lng,place,depth,note,method,accuracy,source,observed_at,received_at,photo FROM observations WHERE status='pending' ORDER BY received_at LIMIT 150").all();
-  const incidents = await db.prepare(`SELECT ${projection} FROM incidents i WHERE status!='hidden' AND observed_at>=? ORDER BY observed_at DESC LIMIT 200`).bind(Date.now() - month).all();
-  return json({ pending: pending.results, incidents: incidents.results });
-}
-
-async function moderate(request, db, actor) {
-  const { action, observationId, incidentId, version, place, lat, lng } = await readJson(request);
-  const target = uuid.test(incidentId) ? incidentId : null;
-  const existing = target ? await db.prepare("SELECT * FROM incidents WHERE id=? AND status!='hidden'").bind(target).first() : null;
-  const observation = uuid.test(observationId) ? await db.prepare("SELECT * FROM observations WHERE id=? AND status='pending'").bind(observationId).first() : null;
-  if (!['publish', 'merge', 'reject', 'clear', 'hide'].includes(action)) throw new HttpError(422, 'Invalid review action.');
-  if (target && (!existing || existing.version !== version)) throw new HttpError(409, 'This incident changed. Reload the queue.');
-  if (['merge', 'clear', 'hide'].includes(action) && !existing) throw new HttpError(422, 'Select an existing incident.');
-  if (['publish', 'merge', 'reject'].includes(action) && !observation) throw new HttpError(409, 'This report has already been reviewed.');
-  if (observationId && !observation) throw new HttpError(409, 'This report has already been reviewed.');
-  if (['publish', 'merge'].includes(action) && observation.kind !== 'flood') throw new HttpError(422, 'Review this as a clearance.');
-  if (action === 'clear' && observation && (observation.kind !== 'clear' || observation.incident_id !== target)) throw new HttpError(422, 'Select the matching clearance observation.');
-  if (action === 'clear' && observation && observation.observed_at < existing.observed_at) throw new HttpError(422, 'A newer flood observation is on record.');
-  const incident = action === 'publish' ? crypto.randomUUID() : target;
-  const audit = crypto.randomUUID();
-  const now = Date.now();
-  const statements = [db.prepare(`INSERT INTO moderation_actions (id,actor,observation_id,incident_id,action,detail,created_at)
-    SELECT ?,?,?,?,?,?,? WHERE (? IS NULL OR EXISTS (SELECT 1 FROM observations WHERE id=? AND status='pending'))
-    AND (? IS NULL OR EXISTS (SELECT 1 FROM incidents WHERE id=? AND version=? AND status!='hidden'))`)
-    .bind(audit, actor, observation?.id ?? null, incident, action, null, now, observation?.id ?? null, observation?.id ?? null, target, target, version ?? null)];
-  const guard = db.moderationBatch ? '1=1' : 'EXISTS (SELECT 1 FROM moderation_actions WHERE id=?)';
-  const guardValues = db.moderationBatch ? [] : [audit];
-  if (action === 'publish') {
-    if (!string(place, 100)) throw new HttpError(422, 'Enter a public street or landmark.');
-    const [publicLat, publicLng] = publicCoordinates(lat, lng);
-    statements.push(db.prepare(`INSERT INTO incidents (id,place,lat,lng,depth,first_at,observed_at) SELECT ?,?,?,?,?,?,? WHERE ${guard}`)
-      .bind(incident, string(place, 100), publicLat, publicLng, observation.depth, observation.observed_at, observation.observed_at, ...guardValues));
-  }
-  if (action === 'merge') {
-    const when = observation.observed_at;
-    const reopen = existing.status === 'cleared' && when > existing.cleared_at;
-    const depth = observation.depth === 'unknown' ? existing.depth : existing.depth === 'unknown' || reopen ? observation.depth : observation.depth === existing.depth ? existing.depth : 'mixed';
-    statements.push(db.prepare(`UPDATE incidents SET first_at=min(first_at,?),observed_at=max(observed_at,?),depth=?,status=?,cleared_at=?,version=version+1 WHERE id=? AND ${guard}`)
-      .bind(when, when, depth, reopen ? 'active' : existing.status, reopen ? null : existing.cleared_at, incident, ...guardValues));
-  }
-  if (action === 'clear' || action === 'hide') {
-    statements.push(db.prepare(`UPDATE incidents SET status=?,cleared_at=?,version=version+1 WHERE id=? AND ${guard}`)
-      .bind(action === 'clear' ? 'cleared' : 'hidden', action === 'clear' ? observation?.observed_at ?? now : existing.cleared_at, incident, ...guardValues));
-  }
-  if (observation) statements.push(db.prepare(`UPDATE observations SET status=?,incident_id=coalesce(?,incident_id) WHERE id=? AND ${guard}`)
-    .bind(action === 'reject' ? 'rejected' : 'accepted', incident, observation.id, ...guardValues));
-  const changed = db.moderationBatch
-    ? await db.moderationBatch(statements.slice(1), observation?.id ?? null, target, version ?? null)
-    : (await db.batch(statements))[0].meta.changes;
-  if (!changed) throw new HttpError(409, 'This report changed. Reload the queue.');
-  return json({ incident });
 }
 
 let officialCache = null;
@@ -229,13 +218,27 @@ export default {
       const url = new URL(request.url);
       const { pathname } = url;
       const { method } = request;
-      if (method === 'POST' && request.headers.has('origin') && request.headers.get('origin') !== url.origin) throw new HttpError(403, 'Open the app to submit.');
-      if (pathname === '/api/session' && method === 'GET') return json({ photos: Boolean(env.BUCKET), moderatorSignIn: Boolean(env.MODERATOR_SIGN_IN), moderator: Boolean(moderator(request, env)), signedIn: Boolean(request.headers.get('oai-authenticated-user-id')) });
+      if (method === 'POST' && request.headers.has('origin')) {
+        const origin = new URL(request.headers.get('origin'));
+        const host = request.headers.get('host');
+        if (origin.origin !== url.origin && origin.host !== host) throw new HttpError(403, 'Open the app to submit.');
+      }
+      if (pathname === '/api/session' && method === 'GET') return json({ photos: Boolean(env.BUCKET) });
       if (pathname === '/api/simulated-incidents' && method === 'GET') {
         const { results } = await env.DB.prepare(`SELECT id, place, lat, lng, depth, 'active' AS status,
           observed_at, 0 AS report_count FROM incidents WHERE status = 'hidden'
           AND id IN ('e0935fbd-2eef-47c1-8a66-096122b99dc3', '1d1fef72-b1a5-424b-802e-3f5e7d0898f4', '90e5312f-c774-4558-9cc3-2a30838af229', 'cb4e841a-eb6e-40ec-8846-0c30d9549d78', '0f798f0a-2a72-440f-b999-b5019b39efca') ORDER BY id`).all();
         return json({ locations: results });
+      }
+      if (pathname === '/api/places' && method === 'GET') {
+        const query = string(url.searchParams.get('q'), 80);
+        return json({ places: await searchGazetteer(query, { limit: 12 }) });
+      }
+      if (pathname === '/api/place' && method === 'GET') {
+        const lat = Number(url.searchParams.get('lat'));
+        const lng = Number(url.searchParams.get('lng'));
+        if (!isMalaysiaLocation(lat, lng)) throw new HttpError(422, 'Place the pin within Malaysia.');
+        return json({ place: await placeName(lat, lng, url.searchParams.get('lang') === 'ms' ? 'ms' : 'en') });
       }
       if (pathname === '/api/incidents' && method === 'GET') return await list(url, env.DB);
       if (pathname === '/api/official-context' && method === 'GET') return await official();
@@ -249,18 +252,6 @@ export default {
         if (observation) {
           const image = await env.BUCKET.get(`publishable-${observation.id}`);
           if (image) return new Response(image.body, { headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
-        }
-      }
-      if (pathname.startsWith('/api/moderation/')) {
-        const actor = moderator(request, env);
-        if (!actor) throw new HttpError(403, 'Moderator access is required.');
-        if (pathname === '/api/moderation/queue' && method === 'GET') return await queue(env.DB);
-        if (pathname === '/api/moderation/actions' && method === 'POST') return await moderate(request, env.DB, actor);
-        const photo = pathname.match(/^\/api\/moderation\/photos\/([a-f0-9-]{36})$/);
-        if (photo && method === 'GET') {
-          const entry = await env.DB.prepare('SELECT photo FROM observations WHERE id=?').bind(photo[1]).first();
-          const image = entry?.photo ? await env.BUCKET?.get(entry.photo === 2 ? `publishable-${photo[1]}` : photo[1]) : null;
-          if (image) return new Response(image.body, { headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } });
         }
       }
       return json({ error: 'Page unavailable.' }, 404);
