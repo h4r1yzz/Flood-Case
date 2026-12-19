@@ -148,7 +148,7 @@ function shownRows() {
 function render() {
   const visible = shownRows();
   const presenting = rows.some(row => row.simulated);
-  $('map-place').textContent = presenting ? tr('Presentation demo','Demo pembentangan') : tr('Nationwide coverage','Liputan seluruh negara');
+  $('map-place').textContent = tr('Nationwide coverage','Liputan seluruh negara');
   $('tabs').innerHTML = [['recent',tr('Recent','Terkini')],['history',tr('History','Sejarah')]].map(([key,label]) => `<button type="button" data-view="${key}" aria-pressed="${view===key}">${label}</button>`).join('');
   $('list-title').textContent = area ? area[0] : view === 'history' ? tr('Report history','Sejarah laporan') : presenting ? tr('Locations','Lokasi') : tr('Recent reports','Laporan terkini');
   $('count').textContent = `${visible.length}`;
