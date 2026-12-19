@@ -171,28 +171,31 @@ async function moderate(request, db, actor) {
     SELECT ?,?,?,?,?,?,? WHERE (? IS NULL OR EXISTS (SELECT 1 FROM observations WHERE id=? AND status='pending'))
     AND (? IS NULL OR EXISTS (SELECT 1 FROM incidents WHERE id=? AND version=? AND status!='hidden'))`)
     .bind(audit, actor, observation?.id ?? null, incident, action, null, now, observation?.id ?? null, observation?.id ?? null, target, target, version ?? null)];
-  const guard = 'EXISTS (SELECT 1 FROM moderation_actions WHERE id=?)';
+  const guard = db.moderationBatch ? '1=1' : 'EXISTS (SELECT 1 FROM moderation_actions WHERE id=?)';
+  const guardValues = db.moderationBatch ? [] : [audit];
   if (action === 'publish') {
     if (!string(place, 100)) throw new HttpError(422, 'Enter a public street or landmark.');
     const [publicLat, publicLng] = publicCoordinates(lat, lng);
     statements.push(db.prepare(`INSERT INTO incidents (id,place,lat,lng,depth,first_at,observed_at) SELECT ?,?,?,?,?,?,? WHERE ${guard}`)
-      .bind(incident, string(place, 100), publicLat, publicLng, observation.depth, observation.observed_at, observation.observed_at, audit));
+      .bind(incident, string(place, 100), publicLat, publicLng, observation.depth, observation.observed_at, observation.observed_at, ...guardValues));
   }
   if (action === 'merge') {
     const when = observation.observed_at;
     const reopen = existing.status === 'cleared' && when > existing.cleared_at;
     const depth = observation.depth === 'unknown' ? existing.depth : existing.depth === 'unknown' || reopen ? observation.depth : observation.depth === existing.depth ? existing.depth : 'mixed';
     statements.push(db.prepare(`UPDATE incidents SET first_at=min(first_at,?),observed_at=max(observed_at,?),depth=?,status=?,cleared_at=?,version=version+1 WHERE id=? AND ${guard}`)
-      .bind(when, when, depth, reopen ? 'active' : existing.status, reopen ? null : existing.cleared_at, incident, audit));
+      .bind(when, when, depth, reopen ? 'active' : existing.status, reopen ? null : existing.cleared_at, incident, ...guardValues));
   }
   if (action === 'clear' || action === 'hide') {
     statements.push(db.prepare(`UPDATE incidents SET status=?,cleared_at=?,version=version+1 WHERE id=? AND ${guard}`)
-      .bind(action === 'clear' ? 'cleared' : 'hidden', action === 'clear' ? observation?.observed_at ?? now : existing.cleared_at, incident, audit));
+      .bind(action === 'clear' ? 'cleared' : 'hidden', action === 'clear' ? observation?.observed_at ?? now : existing.cleared_at, incident, ...guardValues));
   }
   if (observation) statements.push(db.prepare(`UPDATE observations SET status=?,incident_id=coalesce(?,incident_id) WHERE id=? AND ${guard}`)
-    .bind(action === 'reject' ? 'rejected' : 'accepted', incident, observation.id, audit));
-  const results = await db.batch(statements);
-  if (!results[0].meta.changes) throw new HttpError(409, 'This report changed. Reload the queue.');
+    .bind(action === 'reject' ? 'rejected' : 'accepted', incident, observation.id, ...guardValues));
+  const changed = db.moderationBatch
+    ? await db.moderationBatch(statements.slice(1), observation?.id ?? null, target, version ?? null)
+    : (await db.batch(statements))[0].meta.changes;
+  if (!changed) throw new HttpError(409, 'This report changed. Reload the queue.');
   return json({ incident });
 }
 
@@ -242,11 +245,6 @@ export default {
           const image = await env.BUCKET?.get(photo[1]);
           if (image) return new Response(image.body, { headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } });
         }
-      }
-      const staticFile = { '/': 'index.html', '/app.js': 'app.js', '/styles.css': 'styles.css' }[pathname];
-      if (staticFile && (method === 'GET' || method === 'HEAD')) {
-        const type = { 'index.html': 'text/html', 'app.js': 'application/javascript', 'styles.css': 'text/css' }[staticFile];
-        return new Response(method === 'HEAD' ? null : assets[staticFile], { headers: { 'Content-Type': `${type}; charset=utf-8`, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-cache', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'X-Frame-Options': 'DENY' } });
       }
       return json({ error: 'Page unavailable.' }, 404);
     } catch (error) {

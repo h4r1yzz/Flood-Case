@@ -3,6 +3,33 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24" },
-  "scripts": { "dev": "node scripts/dev.mjs", "build": "node scripts/build.mjs", "check": "node --check src/worker.js && node --check public/app.js" }
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "next dev --webpack --hostname 127.0.0.1 --port 4317",
+    "build": "next build --webpack",
+    "telegram": "node --env-file-if-exists=.env.telegram scripts/telegram.mjs",
+    "check": "node --check src/worker.js && node --check public/app.js && node --check scripts/telegram.mjs && node --check src/telegram.mjs",
+    "dev:supabase": "node --env-file=.env.supabase node_modules/next/dist/bin/next dev --webpack --hostname 127.0.0.1 --port 4317",
+    "start": "next start --hostname 127.0.0.1 --port 4317"
+  },
+  "devDependencies": {
+    "supabase": "^3.7.0"
+  },
+  "dependencies": {
+    "@supabase/ssr": "^0.12.7",
+    "@supabase/supabase-js": "^2.120.1",
+    "next": "^16.5.3",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "packageManager": "pnpm@10.15.0",
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "supabase",
+      "sharp"
+    ]
+  }
 }
