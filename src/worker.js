@@ -230,7 +230,7 @@ export default {
       const { pathname } = url;
       const { method } = request;
       if (method === 'POST' && request.headers.has('origin') && request.headers.get('origin') !== url.origin) throw new HttpError(403, 'Open the app to submit.');
-      if (pathname === '/api/session' && method === 'GET') return json({ photos: Boolean(env.BUCKET), moderator: Boolean(moderator(request, env)), signedIn: Boolean(request.headers.get('oai-authenticated-user-id')) });
+      if (pathname === '/api/session' && method === 'GET') return json({ photos: Boolean(env.BUCKET), moderatorSignIn: Boolean(env.MODERATOR_SIGN_IN), moderator: Boolean(moderator(request, env)), signedIn: Boolean(request.headers.get('oai-authenticated-user-id')) });
       if (pathname === '/api/simulated-incidents' && method === 'GET') {
         const { results } = await env.DB.prepare(`SELECT id, place, lat, lng, depth, 'active' AS status,
           observed_at, 0 AS report_count FROM incidents WHERE status = 'hidden'

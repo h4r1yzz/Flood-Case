@@ -102,7 +102,7 @@ function setText() {
   $('search').ariaLabel = tr('Search a street or landmark','Cari jalan atau mercu tanda');
   $('map-controls').innerHTML = [ ['plus',tr('Zoom in','Zum masuk')],['minus',tr('Zoom out','Zum keluar')],['target',tr('Reset map','Tetapkan semula peta')] ].map(([name,label])=>`<button class="map-control" aria-label="${label}" title="${label}" data-map="${name}">${icon(name)}</button>`).join('');
   $('map-legend').innerHTML = `<span><i class="swatch"></i>${tr('Reported','Dilaporkan')}</span><span><i class="swatch deep"></i>${tr('Deeper water','Air lebih dalam')}</span><span><i class="swatch cleared"></i>${tr('Receded','Surut')}</span>`;
-  $('footer').innerHTML = `<span>${tr('Community observations · Malaysia time','Pemerhatian komuniti · Waktu Malaysia')}</span><div>${session.moderator ? `<button class="text-button" id="moderation-button">${tr('Moderation','Moderasi')}</button>` : ''}</div>`;
+  $('footer').innerHTML = `<span>${tr('Community observations · Malaysia time','Pemerhatian komuniti · Waktu Malaysia')}</span><div>${session.moderator || session.moderatorSignIn ? `<button class="text-button" id="moderation-button">${tr('Moderation','Moderasi')}</button>` : ''}</div>`;
   setMobileLabel();
   renderOfficial();
   render();
@@ -390,6 +390,26 @@ function showReceipt(receipt, failedFile, key) {
 }
 
 function distance(a,b) { return 111_000 * Math.hypot(a.lat-b.lat,(a.lng-b.lng)*.9985); }
+function moderatorSignIn() {
+  modal(tr('Moderator sign-in','Log masuk moderator'), `<form id="moderator-sign-in" class="field"><label for="moderator-key">${tr('Moderator access key','Kunci akses moderator')}</label><input id="moderator-key" type="password" autocomplete="current-password" required><p id="moderator-sign-in-error" role="alert" hidden></p><button class="button primary">${tr('Sign in','Log masuk')}</button></form>`);
+  $('moderator-sign-in').onsubmit = async (event) => {
+    event.preventDefault();
+    const button = event.currentTarget.querySelector('button');
+    button.disabled = true;
+    try {
+      await post('/api/moderator/sign-in', { accessKey: $('moderator-key').value });
+      session = await api('/api/session');
+      setText();
+      await moderation();
+    } catch (error) {
+      const errorText = $('moderator-sign-in-error');
+      errorText.textContent = error.message;
+      errorText.hidden = false;
+      button.disabled = false;
+    }
+  };
+}
+
 async function moderation() {
   const title = tr('Moderation','Moderasi');
   if (!session.moderator) return modal(title, `<p>${tr('This queue is available to approved moderators.','Senarai ini tersedia untuk moderator yang diluluskan.')}</p>${session.signedIn ? '' : `<a class="button primary" href="/signin-with-chatgpt?return_to=%2F" target="_top">${tr('Sign in with ChatGPT','Log masuk dengan ChatGPT')}</a>`}`);
@@ -397,7 +417,7 @@ async function moderation() {
   try {
     const { pending, incidents } = await api('/api/moderation/queue');
     const options = (entries) => entries.map((row) => `<option value="${row.id}">${esc(row.place)}</option>`).join('');
-    modal(title, `<div class="field-actions"><button id="moderation-refresh" class="button secondary">${tr('Refresh queue','Muat semula')}</button><button id="export-incidents" class="button secondary">${tr('Export incident CSV','Eksport CSV insiden')}</button></div><h3>${tr('Pending reports','Laporan menunggu semakan')} (${pending.length})</h3><p class="message" id="moderation-message" role="status" hidden></p>
+    modal(title, `<div class="field-actions">${session.moderatorSignIn ? `<button class="button secondary" id="moderator-sign-out">${tr('Sign out','Log keluar')}</button>` : ''}<button id="moderation-refresh" class="button secondary">${tr('Refresh queue','Muat semula')}</button><button id="export-incidents" class="button secondary">${tr('Export incident CSV','Eksport CSV insiden')}</button></div><h3>${tr('Pending reports','Laporan menunggu semakan')} (${pending.length})</h3><p class="message" id="moderation-message" role="status" hidden></p>
     ${pending.length ? pending.map((row) => {
       const linked = incidents.find((incident)=>incident.id===row.incident_id);
       const ordered = [...incidents].sort((a,b)=>distance(a,row)-distance(b,row));
@@ -478,7 +498,17 @@ document.addEventListener('click',(event)=>{
   if (button.id==='share-incident' && selected) share(selected.id);
   if (button.id==='confirm-incident' && selected) openReport('flood',selected);
   if (button.id==='clear-incident' && selected) openReport('clear',selected);
-  if (button.id==='moderation-button') moderation();
+  if (button.id==='moderator-sign-out') {
+    post('/api/moderator/sign-out', {}).then(async () => {
+      session = await api('/api/session');
+      setText();
+      dialog.close();
+    }).catch(error => toast(error.message));
+  }
+  if (button.id==='moderation-button') {
+    if (session.moderator) moderation();
+    else moderatorSignIn();
+  }
 });
 setText();
 setupMap();
