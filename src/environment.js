@@ -1,3 +1,4 @@
+import { createPhotoStorage } from './photo-storage.mjs';
 import { createReadStream } from 'node:fs';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
@@ -44,7 +45,7 @@ export async function createEnvironment() {
         }
       },
     },
-    BUCKET: hosted ? undefined : {
+    BUCKET: (databaseUrl ? createPhotoStorage() : undefined) ?? (hosted ? undefined : {
       async put(key, data, options) {
         await writeFile(join(directory, 'photos', key), Buffer.from(data));
         await writeFile(join(directory, 'photos', `${key}.type`), options.httpMetadata.contentType);
@@ -59,6 +60,6 @@ export async function createEnvironment() {
           return null;
         }
       },
-    },
+    }),
   };
 }

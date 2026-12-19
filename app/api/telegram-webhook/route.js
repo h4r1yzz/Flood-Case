@@ -1,3 +1,5 @@
+import { createPhotoStorage } from '../../../src/photo-storage.mjs';
+import { downloadTelegramPhoto } from '../../../src/telegram-photo.mjs';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { postgresDatabase } from '../../../scripts/postgres.mjs';
 import { processTelegram } from '../../../src/telegram.mjs';
@@ -6,6 +8,7 @@ import service from '../../../src/worker.js';
 export const runtime = 'nodejs';
 
 let db;
+let bucket;
 const website = 'https://flood-case.vercel.app';
 
 export async function POST(request) {
@@ -20,6 +23,7 @@ export async function POST(request) {
   }
 
   db ??= postgresDatabase(databaseUrl);
+  bucket ??= createPhotoStorage();
   const key = chat => createHmac('sha256', token).update(String(chat)).digest('hex');
   const query = (sql, ...args) => db.prepare(sql).bind(...args);
   const store = {
@@ -63,8 +67,19 @@ export async function POST(request) {
     return (await response.json()).receipt;
   }
 
+  async function photo(fileId, receipt, attachmentKey) {
+    const download = (url) => fetch(url, { redirect: 'error', signal: AbortSignal.timeout(8000) });
+    const image = await downloadTelegramPhoto(fileId, telegram, download, token);
+    const response = await service.fetch(new Request(`${website}/api/reports/${receipt}/attachment`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'image/jpeg', 'x-attachment-key': attachmentKey },
+      body: image,
+    }), { DB: db, BUCKET: bucket });
+    if (!response.ok) throw new Error('Photo attachment failed');
+  }
+
   try {
-    await processTelegram(await request.json(), { telegram, store, submit, website, photos: false });
+    await processTelegram(await request.json(), { telegram, store, submit, photo, website, photos: Boolean(bucket) });
     return Response.json({ ok: true });
   } catch {
     console.error('Telegram webhook could not process update');

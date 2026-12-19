@@ -1,3 +1,4 @@
+import { downloadTelegramPhoto } from '../src/telegram-photo.mjs';
 import { createHmac } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
@@ -18,7 +19,6 @@ if ((!local && site.protocol !== 'https:') || map.protocol !== 'https:' || (loca
 const headers = access ? { 'OAI-Sites-Authorization': `Bearer ${access}` } : {};
 const directory = resolve(process.env.BANJIR_TELEGRAM_DATA_DIR || '.local');
 const draftLifetime = 2 * 60 * 60_000;
-const maxPhoto = 3 * 1024 * 1024;
 const stop = new AbortController();
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => stop.abort());
 
@@ -47,19 +47,9 @@ async function submit(report) {
 }
 
 async function photo(fileId, receipt, key) {
-  const file = await telegram('getFile', { file_id: fileId });
-  if (file.file_size > maxPhoto || !/^photos\/[a-zA-Z0-9_.-]+\.jpe?g$/i.test(file.file_path)) throw new Error('Unsupported photo');
-  const download = await request(`https://api.telegram.org/file/bot${token}/${file.file_path}`);
-  if (!download.ok || !download.body || Number(download.headers.get('Content-Length')) > maxPhoto) throw new Error('Photo download unavailable');
-  const parts = [];
-  let size = 0;
-  for await (const part of download.body) {
-    size += part.byteLength;
-    if (size > maxPhoto) throw new Error('Photo exceeds upload limit');
-    parts.push(part);
-  }
+  const image = await downloadTelegramPhoto(fileId, telegram, request, token);
   const response = await request(new URL(`/api/reports/${receipt}/attachment`, site), {
-    method: 'POST', headers: { ...headers, 'Content-Type': 'image/jpeg', 'x-attachment-key': key }, body: new Blob(parts),
+    method: 'POST', headers: { ...headers, 'Content-Type': 'image/jpeg', 'x-attachment-key': key }, body: image,
   });
   if (!response.ok) throw new Error('Photo attachment unavailable');
 }
