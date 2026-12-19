@@ -1,6 +1,6 @@
-# Banjir Shah Alam
+# Banjir Malaysia
 
-The Shah Alam pilot includes a bilingual report form, a community map and history, a protected moderation queue, and a street-level CSV export. It uses MapLibre with OpenFreeMap tiles. The web app uses Next.js App Router. The API supports Supabase Postgres, with SQLite available for local preview. Photos currently use a private directory on the server.
+The nationwide pilot includes a bilingual report form, a community map and history, a protected moderation queue, and a street-level CSV export. It uses MapLibre with OpenStreetMap tiles and falls back to OpenFreeMap if the initial basemap fails to load. The web app uses Next.js App Router. The API supports Supabase Postgres, with SQLite available for local preview. Photos currently use a private directory on the server.
 
 ## Run locally
 
@@ -16,19 +16,19 @@ Open `/?demo=1` to see labelled example incidents. The community map at `/` show
 
 ## Run against Supabase
 
-Set `SUPABASE_DATABASE_URL` in the Git-ignored `.env.supabase` file using the Session pooler URL from Flood. Run:
+Set `SUPABASE_DATABASE_URL` in the Git-ignored `.env.local` file using the Session pooler URL from Flood. Add `?sslmode=verify-full&sslrootcert=./supabase/certs/prod-ca-2021.crt` to the URL to verify the pooler certificate. Run from the project directory:
 
 ```sh
 BANJIR_LOCAL_MODERATOR=1 pnpm dev:supabase
 ```
 
-Open `http://127.0.0.1:4317/?moderation=1` to review reports locally.
+Open `http://127.0.0.1:4317` and click **Moderation** in the footer to review reports locally.
 
 ## Telegram and deployment
 
 ### Reporting inside Telegram
 
-Create a dedicated bot with [BotFather](https://t.me/BotFather) in the Telegram app. Put its token in a private `.env.telegram` file or pass it through the process environment. Keep this token out of chat and Git.
+Create a dedicated bot with [BotFather](https://t.me/BotFather) in the Telegram app. Put its token in a private `.env.local` file or pass it through the process environment. Keep this token out of chat and Git.
 
 ```dotenv
 TELEGRAM_BOT_TOKEN=YOUR_BOTFATHER_TOKEN

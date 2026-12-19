@@ -1,6 +1,7 @@
+import { isMalaysiaLocation } from '../public/malaysia.mjs';
+
 const sixHours = 6 * 60 * 60 * 1000;
 const month = 30 * 24 * 60 * 60 * 1000;
-const bounds = [101.48, 3.025, 101.58, 3.115];
 const depths = ['shallow', 'medium', 'deep', 'unknown'];
 const uuid = /^[a-f0-9-]{36}$/i;
 const photoLimit = 3 * 1024 * 1024;
@@ -56,13 +57,8 @@ async function sha(value) {
 
 function string(value, size) { return typeof value === 'string' ? value.trim().slice(0, size) : ''; }
 
-function inside(lat, lng) {
-  return Number.isFinite(lat) && Number.isFinite(lng) &&
-    lng >= bounds[0] && lat >= bounds[1] && lng <= bounds[2] && lat <= bounds[3];
-}
-
 function publicCoordinates(lat, lng) {
-  if (!inside(lat, lng)) throw new HttpError(422, 'Place the pin inside the pilot area.');
+  if (!isMalaysiaLocation(lat, lng)) throw new HttpError(422, 'Place the pin within Malaysia.');
   return [Number(lat.toFixed(3)), Number(lng.toFixed(3))];
 }
 
@@ -86,7 +82,7 @@ async function list(url, db) {
 async function submit(request, db) {
   const input = await readJson(request);
   if (!uuid.test(input.submissionId) || !/^[a-f0-9]{64}$/i.test(input.attachmentKey)) throw new HttpError(422, 'Refresh the form and try again.');
-  if (!inside(input.lat, input.lng)) throw new HttpError(422, 'Place the pin inside the pilot area.');
+  if (!isMalaysiaLocation(input.lat, input.lng)) throw new HttpError(422, 'Place the pin within Malaysia.');
   const now = Date.now();
   const observedAt = Number(input.observedAt);
   if (!Number.isSafeInteger(observedAt) || observedAt < now - month || observedAt > now + 2 * 60_000) throw new HttpError(422, 'Pick a time in the past 30 days.');
@@ -209,7 +205,7 @@ async function official() {
     const rows = await response.json();
     const localTime = (value) => Date.parse(typeof value === 'string' && value.length === 19 ? `${value}+08:00` : value);
     const warnings = rows.filter((row) => localTime(row.valid_from) <= now && localTime(row.valid_to) > now &&
-      /selangor/i.test(`${row.text_en} ${row.text_bm}`) && /thunderstorm|continuous rain|heavy rain/i.test(`${row.heading_en} ${row.warning_issue?.title_en}`) &&
+      /thunderstorm|continuous rain|heavy rain/i.test(`${row.heading_en} ${row.warning_issue?.title_en}`) &&
       !/rough seas|strong wind/i.test(`${row.heading_en} ${row.warning_issue?.title_en}`))
       .slice(0, 3).map((row) => ({ title: string(row.heading_en, 120), titleMs: string(row.heading_bm, 120), until: localTime(row.valid_to) }));
     const data = { available: true, warnings };

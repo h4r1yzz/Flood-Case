@@ -1,11 +1,21 @@
+import { isMalaysiaLocation, malaysiaBounds } from './malaysia.mjs';
+
 const $ = (name) => document.getElementById(name);
 const dialog = $('dialog');
 const params = new URLSearchParams(location.search);
-const center = [101.526, 3.071];
-const pilot = [101.48, 3.025, 101.58, 3.115];
+const center = [109.6, 4.3];
 const sixHours = 6 * 60 * 60_000;
 const timeZone = 'Asia/Kuala_Lumpur';
 const places = [
+  ['Kuala Lumpur', 3.139, 101.687], ['George Town, Pulau Pinang', 5.414, 100.329],
+  ['Alor Setar, Kedah', 6.124, 100.367], ['Kangar, Perlis', 6.441, 100.198],
+  ['Ipoh, Perak', 4.598, 101.091], ['Seremban, Negeri Sembilan', 2.726, 101.940],
+  ['Bandar Melaka', 2.190, 102.250], ['Johor Bahru, Johor', 1.492, 103.742],
+  ['Kuantan, Pahang', 3.812, 103.326], ['Kuala Terengganu, Terengganu', 5.330, 103.140],
+  ['Kota Bharu, Kelantan', 6.125, 102.238], ['Putrajaya', 2.926, 101.697],
+  ['Kuching, Sarawak', 1.553, 110.359], ['Miri, Sarawak', 4.399, 113.991],
+  ['Kota Kinabalu, Sabah', 5.980, 116.073], ['Sandakan, Sabah', 5.840, 118.119],
+  ['Labuan', 5.280, 115.247], ['Shah Alam, Selangor', 3.071, 101.526],
   ['Dataran Kemerdekaan', 3.0742, 101.5199], ['Masjid Sultan Salahuddin Abdul Aziz', 3.0787, 101.5201],
   ['Seksyen 7', 3.0647, 101.4847], ['UiTM Shah Alam', 3.0673, 101.4991],
   ['Seksyen 13', 3.0811, 101.5458], ['Stadium Shah Alam', 3.0827, 101.5472],
@@ -99,14 +109,14 @@ function setText() {
   $('language-toggle').innerHTML = `${icon('globe')} ${tr('BM','EN')}`;
   $('language-toggle').ariaLabel = tr('Show Bahasa Melayu','Paparkan bahasa Inggeris');
   $('report-button').innerHTML = `${icon('plus')} ${tr('Report flood','Lapor banjir')}`;
-  $('region').innerHTML = `${icon('pin')} Shah Alam, Selangor`;
+  $('region').innerHTML = `${icon('pin')} Malaysia`;
   $('title').textContent = tr('Community flood map','Peta banjir komuniti');
   $('intro-copy').textContent = tr('Check recent flood reports or share what you see.','Semak laporan banjir terkini atau kongsi keadaan yang anda lihat.');
   $('share-map').innerHTML = `${icon('share')} ${tr('Share map','Kongsi peta')}`;
   $('share-map').ariaLabel = tr('Share map','Kongsi peta');
   $('search').placeholder = tr('Search a street or landmark','Cari jalan atau mercu tanda');
   $('search').ariaLabel = tr('Search a street or landmark','Cari jalan atau mercu tanda');
-  $('map-place').innerHTML = `${icon('layers')} ${tr('Pilot coverage','Liputan rintis')}`;
+  $('map-place').innerHTML = `${icon('layers')} ${tr('Nationwide coverage','Liputan seluruh negara')}`;
   $('demo-banner').hidden = !demo;
   $('demo-banner').innerHTML = `<span>${icon('info')} ${tr('Demo view · Sample reports only','Paparan demo · Laporan contoh sahaja')}</span><button class="text-button" data-demo="off">${tr('View community map','Lihat peta komuniti')}</button>`;
   $('map-controls').innerHTML = [ ['plus',tr('Zoom in','Zum masuk')],['minus',tr('Zoom out','Zum keluar')],['target',tr('Reset map','Tetapkan semula peta')] ].map(([name,label])=>`<button class="map-control" aria-label="${label}" title="${label}" data-map="${name}">${icon(name)}</button>`).join('');
@@ -160,31 +170,72 @@ function render() {
   syncMarkers(visible);
   renderDetail();
 }
+function rasterStyle() {
+  return {
+    version: 8,
+    sources: {
+      osm: {
+        type: 'raster',
+        tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+        tileSize: 256,
+        maxzoom: 19,
+        attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
+      },
+    },
+    layers: [{ id: 'osm', type: 'raster', source: 'osm', paint: { 'raster-fade-duration': 0 } }],
+  };
+}
 function mapOptions(element, mapCenter, zoom) {
-  return { container:element, style:'https://tiles.openfreemap.org/styles/positron', center:mapCenter, zoom, minZoom:10.8, maxZoom:18,
-    maxBounds:[[101.43,2.985],[101.64,3.16]], maxPitch:0, dragRotate:false, touchPitch:false, attributionControl:{ compact:true } };
+  return { container:element, style:rasterStyle(), center:mapCenter, zoom, minZoom:3, maxZoom:18,
+    maxPitch:0, dragRotate:false, touchPitch:false, attributionControl:{ compact:false } };
 }
 function resetMap(duration=0) {
-  map?.fitBounds([[pilot[0],pilot[1]],[pilot[2],pilot[3]]], { padding:{ top:40,bottom:42,left:35,right:35 },duration,maxZoom:13.2 });
+  map?.fitBounds(malaysiaBounds, { padding:{ top:40,bottom:42,left:35,right:35 },duration,maxZoom:13.2 });
+}
+function createMap(element, mapCenter, zoom, onReady, onUnavailable) {
+  const instance = new maplibregl.Map(mapOptions(element, mapCenter, zoom));
+  let triedFallback = false;
+  let timer = setTimeout(useFallback, 3500);
+
+  function ready() {
+    clearTimeout(timer);
+    instance.off('error', handleError);
+    onReady?.(instance);
+  }
+
+  function useFallback() {
+    if (triedFallback) return;
+    triedFallback = true;
+    clearTimeout(timer);
+    instance.setStyle('https://tiles.openfreemap.org/styles/positron', { diff: false });
+    timer = setTimeout(() => onUnavailable?.(), 7000);
+  }
+
+  function handleError() {
+    if (!triedFallback) useFallback();
+    else onUnavailable?.();
+  }
+
+  instance.once('load', ready);
+  instance.on('error', handleError);
+  instance.once('remove', () => clearTimeout(timer));
+  return instance;
 }
 function setupMap() {
+  const fallback = $('map-fallback');
+  fallback.hidden = false;
+  fallback.textContent = tr('Loading map…','Memuatkan peta…');
   try {
-    if (!window.maplibregl) throw new Error('Map library unavailable');
-    map = new maplibregl.Map(mapOptions($('map'), center, 12.75));
-    resetMap();
-    map.on('load', () => {
-      map.addSource('pilot-outline', { type:'geojson', data:{ type:'Feature', geometry:{ type:'LineString', coordinates:[[pilot[0],pilot[1]],[pilot[2],pilot[1]],[pilot[2],pilot[3]],[pilot[0],pilot[3]],[pilot[0],pilot[1]]] } } });
-      map.addLayer({ id:'pilot-outline', type:'line', source:'pilot-outline', paint:{ 'line-color':'#4274ba','line-width':1.4,'line-opacity':0.6,'line-dasharray':[3,4] } });
+    map = createMap($('map'), center, 5, () => {
+      fallback.hidden = true;
       syncMarkers(shownRows());
-    });
-    map.on('error', () => { if (!map.isStyleLoaded()) showMapFallback(); });
-    setTimeout(() => { if (!map?.isStyleLoaded()) showMapFallback(); }, 13_000);
+    }, showMapFallback);
+    resetMap();
   } catch { showMapFallback(); }
 }
 function showMapFallback() {
   $('map-fallback').hidden = false;
   $('map-fallback').textContent = tr('Map tiles are temporarily unavailable. Check reports in the list.','Peta tidak tersedia buat sementara waktu. Semak laporan dalam senarai.');
-  map?.once('load', () => { $('map-fallback').hidden = true; });
 }
 function syncMarkers(visible) {
   if (!map) return;
@@ -273,7 +324,8 @@ function openReport(kind='flood', incident=null) {
   };
   function onDrag() { const point = marker.getLngLat(); pin = { lat:point.lat,lng:point.lng,method:'pin',accuracy:null }; showPin(); }
   try {
-    picker = new maplibregl.Map(mapOptions($('picker'), pin ? [pin.lng,pin.lat] : center, 12.5));
+    picker = createMap($('picker'), pin ? [pin.lng,pin.lat] : center, pin ? 13 : 5);
+    if (!pin) picker.fitBounds(malaysiaBounds, { padding: 12, duration: 0 });
     picker.on('click',(event)=>{ pin = { lat:event.lngLat.lat,lng:event.lngLat.lng,method:'pin',accuracy:null }; showPin(); });
   } catch { $('picker').hidden = true; }
   showPin();
@@ -287,7 +339,7 @@ function openReport(kind='flood', incident=null) {
     navigator.geolocation.getCurrentPosition(({ coords }) => {
       if (!$('use-location')) return;
       $('use-location').disabled = false;
-      if (!inPilot(coords.latitude,coords.longitude)) return toast(tr('You are outside the pilot area. Drop a pin for the flood location.','Anda berada di luar kawasan rintis. Letakkan pin di lokasi banjir.'));
+      if (!isMalaysiaLocation(coords.latitude,coords.longitude)) return toast(tr('You are outside Malaysia. Drop a pin for the flood location.','Anda berada di luar Malaysia. Letakkan pin di lokasi banjir.'));
       pin = { lat:coords.latitude,lng:coords.longitude,method:'gps',accuracy:Math.round(coords.accuracy) };
       showPin(true);
     }, () => {
@@ -301,8 +353,8 @@ function openReport(kind='flood', incident=null) {
     const message = $('form-error');
     const button = $('submit-report');
     message.hidden = true;
-    if (!pin || !inPilot(pin.lat,pin.lng)) {
-      message.textContent = tr('Place the pin inside the pilot area.','Letakkan pin dalam kawasan rintis.'); message.hidden = false; return;
+    if (!pin || !isMalaysiaLocation(pin.lat,pin.lng)) {
+      message.textContent = tr('Place the pin within Malaysia.','Letakkan pin dalam Malaysia.'); message.hidden = false; return;
     }
     const landmark = $('place-select').value === '' ? initialPlace?.[0] : places[Number($('place-select').value)][0];
     const values = { ...pin, kind, depth:$('depth')?.value || 'unknown', place:landmark || '', observedAt:localIso($('observed').value), note:$('note').value, incidentId:incident?.id, source:params.get('source') };
@@ -322,7 +374,6 @@ function openReport(kind='flood', incident=null) {
     finally { button.disabled = false; }
   };
 }
-function inPilot(lat,lng) { return lng>=pilot[0] && lat>=pilot[1] && lng<=pilot[2] && lat<=pilot[3]; }
 async function uploadPhoto(file, receipt, key) {
   if (file.size > 20*1024*1024) throw new Error('Photo too large');
   const image = await createImageBitmap(file);
@@ -348,7 +399,7 @@ function showReceipt(receipt, failedFile, key) {
 function distance(a,b) { return 111_000 * Math.hypot(a.lat-b.lat,(a.lng-b.lng)*.9985); }
 async function moderation() {
   const title = tr('Moderation','Moderasi');
-  if (!session.moderator) return modal(title, `<p>${tr('This queue is available to approved moderators.','Senarai ini tersedia untuk moderator yang diluluskan.')}</p>${session.signedIn ? '' : `<a class="button primary" href="/signin-with-chatgpt?return_to=%2F%3Fmoderation%3D1" target="_top">${tr('Sign in with ChatGPT','Log masuk dengan ChatGPT')}</a>`}`);
+  if (!session.moderator) return modal(title, `<p>${tr('This queue is available to approved moderators.','Senarai ini tersedia untuk moderator yang diluluskan.')}</p>${session.signedIn ? '' : `<a class="button primary" href="/signin-with-chatgpt?return_to=%2F" target="_top">${tr('Sign in with ChatGPT','Log masuk dengan ChatGPT')}</a>`}`);
   modal(title, `<p role="status">${tr('Loading review queue…','Memuatkan senarai semakan…')}</p>`);
   try {
     const { pending, incidents } = await api('/api/moderation/queue');
@@ -392,7 +443,7 @@ $('search').oninput = () => {
   const query = $('search').value.trim().toLowerCase();
   const matched = query ? places.map((entry,i)=>[entry,i]).filter(([entry])=>entry[0].toLowerCase().includes(query)) : [];
   $('suggestions').hidden = !query;
-  $('suggestions').innerHTML = matched.length ? matched.map(([entry,i])=>`<button type="button" data-place="${i}">${esc(entry[0])}</button>`).join('') : `<div class="empty">${tr('No matching place in the pilot area.','Tiada tempat sepadan dalam kawasan rintis.')}</div>`;
+  $('suggestions').innerHTML = matched.length ? matched.map(([entry,i])=>`<button type="button" data-place="${i}">${esc(entry[0])}</button>`).join('') : `<div class="empty">${tr('No matching landmark. You can still drop a pin.','Tiada mercu tanda sepadan. Anda masih boleh meletakkan pin.')}</div>`;
   if (!query && area) { area=null; render(); }
 };
 $('search').onkeydown = (e) => {
@@ -446,5 +497,5 @@ first.then(async () => {
   } catch { toast(tr('Report unavailable.','Laporan tidak tersedia.')); }
 });
 api('/api/official-context').then((data)=>{ official=data; renderOfficial(); }).catch(()=>{});
-api('/api/session').then((data)=>{ session=data; if(params.get('moderation')==='1') moderation(); }).catch(()=>{});
+api('/api/session').then((data)=>{ session=data; }).catch(()=>{});
 setInterval(()=>{ if (!document.hidden && !demo) loadRows(); },45_000);

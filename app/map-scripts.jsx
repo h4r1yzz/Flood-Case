@@ -12,7 +12,7 @@ export default function MapScripts() {
         onReady={() => setMapLibrarySettled(true)}
         onError={() => setMapLibrarySettled(true)}
       />
-      {mapLibrarySettled && <Script src="/app.js" />}
+      {mapLibrarySettled && <Script src="/app.js" type="module" />}
     </>
   );
 }

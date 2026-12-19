@@ -7,10 +7,10 @@ import { processTelegram } from '../src/telegram.mjs';
 
 const token = process.env.TELEGRAM_BOT_TOKEN;
 const site = new URL(process.env.BANJIR_SITE_URL || 'http://127.0.0.1:4317');
-const map = new URL(process.env.BANJIR_MAP_URL || 'https://banjir-shah-alam.richkoi32768.chatgpt.site');
+const map = new URL(process.env.BANJIR_MAP_URL || 'https://flood-case.vercel.app');
 const access = process.env.BANJIR_SITE_ACCESS_TOKEN;
 const local = site.protocol === 'http:' && site.hostname === '127.0.0.1';
-if (!token || !/^\d+:[\w-]+$/.test(token)) { console.error('Set TELEGRAM_BOT_TOKEN in .env.telegram.'); process.exit(1); }
+if (!token || !/^\d+:[\w-]+$/.test(token)) { console.error('Set TELEGRAM_BOT_TOKEN in .env.local.'); process.exit(1); }
 if ((!local && site.protocol !== 'https:') || map.protocol !== 'https:' || (local && access)) {
   console.error('Use HTTPS for hosted Site and map links. Site access tokens are for hosted HTTPS only.');
   process.exit(1);

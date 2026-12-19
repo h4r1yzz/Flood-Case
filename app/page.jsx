@@ -4,8 +4,8 @@ export default function Home() {
   return (
     <>
       <header className="topbar">
-        <a className="brand" href="/" aria-label="Banjir Shah Alam" id="home-link">
-          <span className="brand-mark" data-icon="waves"></span><span>Banjir<span className="brand-muted"> Shah Alam</span></span>
+        <a className="brand" href="/" aria-label="Banjir Malaysia" id="home-link">
+          <span className="brand-mark" data-icon="waves"></span><span>Banjir<span className="brand-muted"> Malaysia</span></span>
         </a>
         <div className="header-actions">
           <button className="language" id="language-toggle" type="button"></button>
@@ -30,7 +30,7 @@ export default function Home() {
             <div className="source-card" id="official"></div>
           </aside>
           <div className="map-panel" id="map-panel">
-            <div className="map-canvas" id="map" aria-label="Map of the Shah Alam pilot area"></div>
+            <div className="map-canvas" id="map" aria-label="Map of Malaysia"></div>
             <div className="map-fallback" id="map-fallback" hidden></div>
             <div className="map-place" id="map-place"></div>
             <div className="map-controls" id="map-controls"></div>

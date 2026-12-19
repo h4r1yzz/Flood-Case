@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { isMalaysiaLocation } from '../public/malaysia.mjs';
 
 const depthLabels = { shallow: '< 15 cm', medium: '15–49 cm', deep: '≥ 50 cm' };
 const timeOptions = { now: 0, fifteen: 15, hour: 60 };
@@ -47,7 +48,7 @@ export async function processTelegram(update, deps) {
     return send(copy('Language set to English. You can continue your report.', 'Bahasa Melayu dipilih. Anda boleh teruskan laporan.'));
   }
   if (command === 'language') return chooseLanguage();
-  if (command === 'map') return send(copy('Shah Alam flood map', 'Peta banjir Shah Alam'), mapLink);
+  if (command === 'map') return send(copy('Malaysia flood map', 'Peta banjir Malaysia'), mapLink);
   if (command === 'cancel') {
     store.delete(chat.id);
     return send(copy('Draft cancelled. Send /report to start again.', 'Draf dibatalkan. Taip /report untuk mula semula.'), removeKeyboard);
@@ -70,8 +71,8 @@ export async function processTelegram(update, deps) {
     const location = message?.location ?? message?.venue?.location ?? typedLocation(message?.text);
     if (!location) return send(originPrompt, locationKeyboard);
     const { latitude: lat, longitude: lng } = location;
-    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < 3.025 || lat > 3.115 || lng < 101.48 || lng > 101.58) {
-      return send(copy('This pin is outside the Shah Alam pilot area. Send a different pin.', 'Pin ini di luar kawasan rintis Shah Alam. Sila hantar pin lain.'), locationKeyboard);
+    if (!isMalaysiaLocation(lat, lng)) {
+      return send(copy('This pin is outside Malaysia. Send a different pin.', 'Pin ini di luar Malaysia. Sila hantar pin lain.'), locationKeyboard);
     }
     await send(copy('Location received', 'Lokasi diterima'), removeKeyboard);
     await send(copy('How deep was the floodwater?', 'Berapa dalam air banjir ketika itu?'), inline(Object.entries(depths).map(([key, label]) => [button(draft, key, label)])));
