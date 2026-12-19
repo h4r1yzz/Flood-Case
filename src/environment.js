@@ -29,6 +29,7 @@ export async function createEnvironment() {
   }
 
   return {
+    hasSamples: Boolean(databaseUrl),
     LOCAL_DEV: process.env.NODE_ENV === 'development' && process.env.BANJIR_LOCAL_MODERATOR === '1' ? '1' : '0',
     DB: databaseUrl ? postgresDatabase(databaseUrl) : {
       prepare: statement,

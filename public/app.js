@@ -60,7 +60,7 @@ let picker = null;
 let markers = [];
 let status = 'loading';
 let official = null;
-let session = { moderator: false, signedIn: false };
+let session = { moderator: false, photos: false };
 let toastTimer;
 let retrieval = 0;
 
@@ -85,14 +85,29 @@ function appearance(row) { return state(row) === 'active' ? row.depth : state(ro
 function badge(row) {
   return `<span class="badge ${appearance(row)}">${esc(state(row) === 'cleared' ? tr('Water receded','Air surut') : state(row) === 'expired' ? tr('Past report','Laporan lepas') : depthLabel(row.depth))}</span>`;
 }
-function sampleIncidents() {
-  const now = Date.now();
-  return [
-    { id: 'sample-ttdi', place: 'TTDI Jaya', lat: 3.096, lng: 101.554, depth: 'deep', status: 'active', observed_at: now-18*60_000, report_count: 3 },
-    { id: 'sample-stadium', place: 'Jalan Persiaran Sukan, Seksyen 13', lat: 3.082, lng: 101.547, depth: 'medium', status: 'active', observed_at: now-42*60_000, report_count: 2 },
-    { id: 'sample-ktm', place: 'Stesen KTM Shah Alam', lat: 3.056, lng: 101.525, depth: 'shallow', status: 'active', observed_at: now-72*60_000, report_count: 1 },
-    { id: 'sample-uitm', place: 'UiTM Shah Alam', lat: 3.069, lng: 101.496, depth: 'medium', status: 'cleared', observed_at: now-180*60_000, cleared_at: now-54*60_000, report_count: 2 },
-  ];
+const localSamples = [
+  ['sample-kl','Kuala Lumpur',3.139,101.687,'medium',18,4,'active'],
+  ['sample-kuching','Kuching, Sarawak',1.553,110.359,'shallow',31,2,'active'],
+  ['sample-kk','Kota Kinabalu, Sabah',5.98,116.073,'deep',55,3,'active'],
+  ['sample-penang','George Town, Pulau Pinang',5.414,100.329,'medium',82,2,'cleared'],
+  ['sample-kuantan','Kuantan, Pahang',3.812,103.326,'shallow',103,1,'active'],
+  ['sample-johor','Johor Bahru, Johor',1.492,103.742,'deep',129,5,'active'],
+  ['sample-sandakan','Sandakan, Sabah',5.84,118.119,'shallow',190,1,'cleared'],
+  ['sample-ipoh','Ipoh, Perak',4.598,101.091,'medium',1480,2,'cleared']
+].map(([id,place,lat,lng,depth,minutes_ago,report_count,status]) =>
+  ({id,place,lat,lng,depth,minutes_ago,report_count,status}));
+
+const sampleTime = Date.now();
+async function sampleIncidents() {
+  let locations = localSamples;
+  try {
+    const data = await api('/api/samples');
+    if (data.locations?.length) locations = data.locations;
+  } catch { /* Local previews can use the bundled examples. */ }
+  return locations.map(({minutes_ago, ...row}) => {
+    const observed_at = sampleTime - minutes_ago * 60000;
+    return { ...row, observed_at, cleared_at: row.status === 'cleared' ? observed_at + 1800000 : null };
+  });
 }
 async function api(path, options) {
   const response = await fetch(path, options);
@@ -110,18 +125,18 @@ function setText() {
   $('language-toggle').ariaLabel = tr('Show Bahasa Melayu','Paparkan bahasa Inggeris');
   $('report-button').innerHTML = `${icon('plus')} ${tr('Report flood','Lapor banjir')}`;
   $('region').innerHTML = `${icon('pin')} Malaysia`;
-  $('title').textContent = tr('Community flood map','Peta banjir komuniti');
-  $('intro-copy').textContent = tr('Check recent flood reports or share what you see.','Semak laporan banjir terkini atau kongsi keadaan yang anda lihat.');
+  $('title').textContent = demo ? tr('Sample flood map','Peta banjir contoh') : tr('Flood map','Peta banjir');
+  $('intro-copy').textContent = tr('Across Malaysia · Times shown in MYT','Seluruh Malaysia · Waktu Malaysia');
   $('share-map').innerHTML = `${icon('share')} ${tr('Share map','Kongsi peta')}`;
   $('share-map').ariaLabel = tr('Share map','Kongsi peta');
-  $('search').placeholder = tr('Search a street or landmark','Cari jalan atau mercu tanda');
+  $('search').placeholder = tr('Search cities and landmarks','Cari bandar dan mercu tanda');
   $('search').ariaLabel = tr('Search a street or landmark','Cari jalan atau mercu tanda');
   $('map-place').innerHTML = `${icon('layers')} ${tr('Nationwide coverage','Liputan seluruh negara')}`;
   $('demo-banner').hidden = !demo;
-  $('demo-banner').innerHTML = `<span>${icon('info')} ${tr('Demo view · Sample reports only','Paparan demo · Laporan contoh sahaja')}</span><button class="text-button" data-demo="off">${tr('View community map','Lihat peta komuniti')}</button>`;
+  $('demo-banner').innerHTML = `<span>${icon('info')} ${tr('Sample data · These are fictional reports','Data contoh · Semua laporan ini rekaan')}</span><button class="text-button" data-demo="off">${tr('See live reports','Lihat laporan sebenar')}</button>`;
   $('map-controls').innerHTML = [ ['plus',tr('Zoom in','Zum masuk')],['minus',tr('Zoom out','Zum keluar')],['target',tr('Reset map','Tetapkan semula peta')] ].map(([name,label])=>`<button class="map-control" aria-label="${label}" title="${label}" data-map="${name}">${icon(name)}</button>`).join('');
   $('map-legend').innerHTML = `<span><i class="swatch"></i>${tr('Reported','Dilaporkan')}</span><span><i class="swatch deep"></i>${tr('Deeper water','Air lebih dalam')}</span><span><i class="swatch cleared"></i>${tr('Receded','Surut')}</span>`;
-  $('footer').innerHTML = `<span>${tr('Community observations · Malaysia time','Pemerhatian komuniti · Waktu Malaysia')}</span><div>${demo?'':`<button class="text-button" data-demo="on">${tr('Sample map','Peta contoh')}</button>`}<button class="text-button" id="moderation-button">${tr('Moderation','Moderasi')}</button></div>`;
+  $('footer').innerHTML = `<span>${tr('Community observations · Malaysia time','Pemerhatian komuniti · Waktu Malaysia')}</span><div>${demo?'':`<button class="text-button" data-demo="on">${tr('Sample map','Peta contoh')}</button>`}${session.moderator ? `<button class="text-button" id="moderation-button">${tr('Moderation','Moderasi')}</button>` : ''}</div>`;
   setMobileLabel();
   renderOfficial();
   render();
@@ -138,8 +153,13 @@ function renderOfficial() {
 async function loadRows() {
   const generation = ++retrieval;
   try {
-    const data = demo ? { incidents: sampleIncidents() } : await api(`/api/incidents?view=${view}`);
+    const data = demo ? { incidents: await sampleIncidents() } : await api(`/api/incidents?view=${view}`);
     if (generation !== retrieval) return;
+    if (!demo && !data.incidents.length && !params.has('demo') && !params.has('incident') && !location.search.includes('demo=') && view === 'recent' && generation === 1) {
+      demo = true;
+      setText();
+      return loadRows();
+    }
     rows = data.incidents;
     if (selected && !demo) {
       const previous = selected;
@@ -166,7 +186,7 @@ function render() {
   if (status === 'loading') $('reports').innerHTML = `<div class="empty" role="status">${tr('Loading reports…','Memuatkan laporan…')}</div>`;
   else if (status === 'error') $('reports').innerHTML = `<div class="empty"><strong>${tr('Reports are temporarily unavailable','Laporan tidak tersedia buat sementara waktu')}</strong><button class="text-button" id="retry-reports">${tr('Try again','Cuba lagi')}</button></div>`;
   else if (!visible.length) $('reports').innerHTML = `<div class="empty"><strong>${view === 'recent' ? tr('No recent reports in this area','Tiada laporan terkini di kawasan ini') : tr('No reports in the past 30 days','Tiada laporan dalam 30 hari lalu')}</strong><p>${tr('Share a location and the estimated depth if you see flooding.','Kongsi lokasi dan anggaran kedalaman jika anda melihat banjir.')}</p><button class="text-button" id="empty-report">${tr('Report a flooded spot','Lapor lokasi banjir')}</button></div>`;
-  else $('reports').innerHTML = visible.map((row) => `<button type="button" data-incident="${esc(row.id)}" class="report-card${selected?.id===row.id?' selected':''}"><span class="card-top">${badge(row)}<span>${esc(relative(row.cleared_at ?? row.observed_at))}</span></span><span class="card-title">${esc(row.place)}</span><span class="card-sub"><span>${demo ? tr('Sample report','Laporan contoh') : tr('Community observation','Pemerhatian komuniti')}</span><span>${row.report_count} ${tr('report(s)','laporan')}</span></span></button>`).join('');
+  else $('reports').innerHTML = visible.map((row) => `<button type="button" data-incident="${esc(row.id)}" class="report-card${selected?.id===row.id?' selected':''}"><span class="card-top">${badge(row)}<span>${esc(relative(row.cleared_at ?? row.observed_at))}</span></span><span class="card-title">${esc(row.place)}</span><span class="card-sub"><span>${demo ? tr('Sample report','Laporan contoh') : tr('Community observation','Pemerhatian komuniti')}</span><span>${row.report_count} ${tr(row.report_count === 1 ? 'report' : 'reports','laporan')}</span></span></button>`).join('');
   syncMarkers(visible);
   renderDetail();
 }
@@ -231,6 +251,9 @@ function setupMap() {
       syncMarkers(shownRows());
     }, showMapFallback);
     resetMap();
+    map.on('resize', () => {
+      if (!area && !selected && map.getZoom() < 7 && $('map').clientWidth) resetMap();
+    });
   } catch { showMapFallback(); }
 }
 function showMapFallback() {
@@ -258,7 +281,7 @@ function openIncident(row) {
 }
 function detailContents() {
   const row = selected;
-  return `${badge(row)}<h2>${esc(row.place)}</h2><p>${tr('Observed','Diperhatikan')} ${esc(formatTime(row.observed_at))} · ${esc(depthLabel(row.depth))}</p>${row.cleared_at ? `<p>${tr('Reported receded','Dilaporkan surut')} ${esc(formatTime(row.cleared_at))}</p>` : ''}<p>${demo ? tr('Sample incident','Insiden contoh') : `${row.report_count} ${tr('community report(s)','laporan komuniti')}`}</p><div class="detail-actions"><button id="share-incident" class="button secondary">${icon('share')} ${tr('Share','Kongsi')}</button>${demo ? '' : `<button id="confirm-incident" class="button secondary">${tr('Still flooded','Masih banjir')}</button><button id="clear-incident" class="button secondary">${tr('Water receded','Air surut')}</button>`}</div>`;
+  return `${badge(row)}<h2>${esc(row.place)}</h2><p>${tr('Observed','Diperhatikan')} ${esc(formatTime(row.observed_at))} · ${esc(depthLabel(row.depth))}</p>${row.cleared_at ? `<p>${tr('Reported receded','Dilaporkan surut')} ${esc(formatTime(row.cleared_at))}</p>` : ''}<p>${demo ? tr('Sample incident','Insiden contoh') : `${row.report_count} ${tr(row.report_count === 1 ? 'community report' : 'community reports','laporan komuniti')}`}</p><div class="detail-actions"><button id="share-incident" class="button secondary">${icon('share')} ${tr('Share','Kongsi')}</button>${demo ? '' : `<button id="confirm-incident" class="button secondary">${tr('Still flooded','Masih banjir')}</button><button id="clear-incident" class="button secondary">${tr('Water receded','Air surut')}</button>`}</div>`;
 }
 function renderDetail() {
   $('map-detail').hidden = !selected;
@@ -296,6 +319,16 @@ function localIso(value) { return Date.parse(`${value}+08:00`); }
 function locationLabel(lat,lng) { return `${lat.toFixed(5)}, ${lng.toFixed(5)}`; }
 
 function openReport(kind='flood', incident=null) {
+  if (demo) {
+    demo = false;
+    area = null;
+    selected = null;
+    rows = [];
+    $('search').value = '';
+    history.replaceState(null, '', '/?demo=0');
+    setText();
+    loadRows();
+  }
   const receipt = { submissionId:crypto.randomUUID(), attachmentKey:Array.from(crypto.getRandomValues(new Uint8Array(32)), n=>n.toString(16).padStart(2,'0')).join('') };
   let lastPayload = '';
   const initialPlace = incident ? [incident.place,incident.lat,incident.lng] : area;
@@ -307,7 +340,7 @@ function openReport(kind='flood', incident=null) {
     <div id="picker" class="picker" aria-label="${tr('Pin location map','Peta lokasi pin')}"></div><small id="pin-status" aria-live="polite"></small></div>
     <div class="field-row"><div class="field"><label for="observed">${tr('Observed time (MYT)','Masa diperhatikan (MYT)')}</label><input id="observed" type="datetime-local" required value="${localNow()}"></div>
     ${kind==='clear'?'':`<div class="field"><label for="depth">${tr('Estimated depth','Anggaran kedalaman')}</label><select id="depth" required><option value="">${tr('Choose a depth','Pilih kedalaman')}</option>${['shallow','medium','deep','unknown'].map((key)=>`<option value="${key}">${depthLabel(key)}</option>`).join('')}</select></div>`}</div>
-    <div class="field"><label for="photo">${tr('Photo (optional)','Foto (pilihan)')}</label><input id="photo" type="file" accept="image/*"><small>${tr('Visible only to moderators.','Hanya boleh dilihat oleh moderator.')}</small></div>
+    ${session.photos ? `<div class="field"><label for="photo">${tr('Photo (optional)','Foto (pilihan)')}</label><input id="photo" type="file" accept="image/*"><small>${tr('Visible only to moderators.','Hanya boleh dilihat oleh moderator.')}</small></div>` : ''}
     <div class="field"><label for="note">${tr('Note (optional)','Nota (pilihan)')}</label><textarea id="note" maxlength="300" placeholder="${tr('For example, the nearest junction','Contohnya, persimpangan terdekat')}"></textarea></div>
     <p class="message" id="form-error" role="status" hidden></p><div class="modal-actions"><button class="button secondary" type="button" data-close>${tr('Cancel','Batal')}</button><button class="button primary" id="submit-report">${tr('Submit report','Hantar laporan')}</button></div></form>`);
   let marker = null;
@@ -361,7 +394,7 @@ function openReport(kind='flood', incident=null) {
     if (lastPayload && lastPayload !== JSON.stringify(values)) receipt.submissionId = crypto.randomUUID();
     lastPayload = JSON.stringify(values);
     button.disabled = true;
-    const file = $('photo').files[0];
+    const file = $('photo')?.files[0];
     try {
       const saved = await post('/api/reports', { ...values,...receipt });
       let photoFailed = false;
@@ -420,6 +453,13 @@ async function moderation() {
       const incidentId = button.dataset.target || (action==='merge' ? $(`merge-${observationId}`).value : undefined);
       const incident = incidents.find((row)=>row.id===incidentId);
       const body = { action, observationId, incidentId, version:incident?.version };
+      if (action === 'publish' && !$(`street-${observationId}`).value.trim()) {
+        const field = $(`street-${observationId}`);
+        field.required = true;
+        field.value = '';
+        field.reportValidity();
+        return;
+      }
       if (action === 'publish') Object.assign(body,{ place:$(`street-${observationId}`).value, lat:Number($(`lat-${observationId}`).value), lng:Number($(`lng-${observationId}`).value) });
       button.disabled = true;
       try { await post('/api/moderation/actions',body); await loadRows(); await moderation(); }
@@ -431,7 +471,7 @@ function exportIncidents(incidents) {
   const cell = (value) => `"${String(value ?? '').replace(/^[=+\-@\t\r\n]/,"'$&").replaceAll('"','""')}"`;
   const lines = incidents.map((row)=>[row.id,row.place,row.lat,row.lng,row.depth,row.status,new Date(row.first_at).toISOString(),new Date(row.observed_at).toISOString(),row.report_count,'community','approximate street or landmark'].map(cell).join(','));
   const url = URL.createObjectURL(new Blob([['id,place,latitude,longitude,depth,status,first_observed_utc,last_observed_utc,report_count,source,location_precision',...lines].join('\r\n')],{type:'text/csv'}));
-  const link = document.createElement('a'); link.href=url; link.download='shah-alam-incidents.csv'; link.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
+  const link = document.createElement('a'); link.href=url; link.download='banjir-malaysia-incidents.csv'; link.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 
 document.querySelectorAll('[data-icon]').forEach((item)=>item.innerHTML=icon(item.dataset.icon));
@@ -444,7 +484,7 @@ $('search').oninput = () => {
   const matched = query ? places.map((entry,i)=>[entry,i]).filter(([entry])=>entry[0].toLowerCase().includes(query)) : [];
   $('suggestions').hidden = !query;
   $('suggestions').innerHTML = matched.length ? matched.map(([entry,i])=>`<button type="button" data-place="${i}">${esc(entry[0])}</button>`).join('') : `<div class="empty">${tr('No matching landmark. You can still drop a pin.','Tiada mercu tanda sepadan. Anda masih boleh meletakkan pin.')}</div>`;
-  if (!query && area) { area=null; render(); }
+  if (!query && area) { area=null; selected=null; resetMap(300); render(); }
 };
 $('search').onkeydown = (e) => {
   if (e.key==='Enter') { e.preventDefault(); $('suggestions').querySelector('button')?.click(); }
@@ -459,7 +499,7 @@ document.addEventListener('click',(event)=>{
   if (button.hasAttribute('data-close')) return dialog.close();
   if (button.dataset.demo) {
     demo=button.dataset.demo==='on'; selected=null; area=null; rows=[]; $('search').value='';
-    history.replaceState(null,'',demo?'/?demo=1':'/'); resetMap(350); setText(); loadRows(); return;
+    history.replaceState(null,'',demo?'/?demo=1':'/?demo=0'); resetMap(350); setText(); loadRows(); return;
   }
   if (button.dataset.place !== undefined) {
     area=places[Number(button.dataset.place)]; $('search').value=area[0]; $('suggestions').hidden=true;
@@ -497,5 +537,21 @@ first.then(async () => {
   } catch { toast(tr('Report unavailable.','Laporan tidak tersedia.')); }
 });
 api('/api/official-context').then((data)=>{ official=data; renderOfficial(); }).catch(()=>{});
-api('/api/session').then((data)=>{ session=data; }).catch(()=>{});
-setInterval(()=>{ if (!document.hidden && !demo) loadRows(); },45_000);
+api('/api/session').then((data)=>{ session=data; setText(); }).catch(()=>{});
+setInterval(async () => {
+  if (document.hidden) return;
+  if (!demo) return loadRows();
+  if (new URLSearchParams(location.search).has('demo') || view !== 'recent' || dialog.open) return;
+  const generation = retrieval;
+  try {
+    const data = await api('/api/incidents?view=recent');
+    if (!data.incidents.length || generation !== retrieval || dialog.open) return;
+    demo = false;
+    selected = area = null;
+    $('search').value = '';
+    rows = data.incidents;
+    resetMap(350);
+    setText();
+    render();
+  } catch { /* Keep the sample label while live reports are unreachable. */ }
+}, 45_000);

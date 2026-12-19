@@ -225,7 +225,12 @@ export default {
       const { pathname } = url;
       const { method } = request;
       if (method === 'POST' && request.headers.has('origin') && request.headers.get('origin') !== url.origin) throw new HttpError(403, 'Open the app to submit.');
-      if (pathname === '/api/session' && method === 'GET') return json({ moderator: Boolean(moderator(request, env)), signedIn: Boolean(request.headers.get('oai-authenticated-user-id')) });
+      if (pathname === '/api/session' && method === 'GET') return json({ photos: Boolean(env.BUCKET), moderator: Boolean(moderator(request, env)), signedIn: Boolean(request.headers.get('oai-authenticated-user-id')) });
+      if (pathname === '/api/samples' && method === 'GET') {
+        if (!env.hasSamples || !(await env.DB.prepare("SELECT to_regclass('public.demo_locations') AS name").first())?.name) return json({ locations: [] });
+        const { results } = await env.DB.prepare('SELECT id,place,lat,lng,depth,minutes_ago,report_count,status FROM demo_locations ORDER BY minutes_ago').all();
+        return json({ locations: results });
+      }
       if (pathname === '/api/incidents' && method === 'GET') return await list(url, env.DB);
       if (pathname === '/api/official-context' && method === 'GET') return await official();
       if (pathname === '/api/reports' && method === 'POST') return await submit(request, env.DB);
