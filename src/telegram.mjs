@@ -93,8 +93,8 @@ export async function processTelegram(update, deps) {
   if (draft.step === 'time' && own(timeOptions, action)) {
     const observedAt = now() - timeOptions[action] * 60_000;
     if (!photos) return reviewReport({ ...draft, observedAt });
-    await send(copy('Send a photo if you have one. Only the review team can see it.', 'Jika ada, hantar sekeping gambar. Gambar ini hanya boleh dilihat oleh pasukan semakan.'), inline([[button(draft, 'skip', copy('Continue without a photo', 'Teruskan tanpa gambar'))]]));
-    await save({ ...draft, observedAt, step: 'photo' });
+    await send(copy('Send a photo if you have one. If approved, it may appear publicly with your report.', 'Jika ada, hantar sekeping gambar. Jika diluluskan, gambar boleh dipaparkan bersama laporan anda.'), inline([[button(draft, 'skip', copy('Continue without a photo', 'Teruskan tanpa gambar'))]]));
+    await save({ ...draft, observedAt, publishPhoto: true, step: 'photo' });
     return;
   }
   if (draft.step === 'photo' && (action === 'skip' || message?.photo?.length)) {
@@ -110,7 +110,7 @@ export async function processTelegram(update, deps) {
     await save({ ...draft, receipt });
     let photoFailed = false;
     if (fileId) {
-      try { await photo(fileId, receipt, attachmentKey); }
+      try { await photo(fileId, receipt, attachmentKey, draft.publishPhoto === true); }
       catch { photoFailed = true; }
     }
     await send(`${copy('Report received. Our review team will check it before it appears on the map.', 'Laporan anda sudah diterima. Pasukan kami akan menyemaknya sebelum laporan dipaparkan pada peta.')}\n\n${copy('Reference number', 'Nombor rujukan')} ${receipt}${photoFailed ? `\n\n${copy('The report was saved. The photo could not be attached.', 'Laporan sudah disimpan. Gambar tidak dapat dilampirkan.')}` : ''}`, mapLink);

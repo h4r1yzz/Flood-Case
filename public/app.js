@@ -251,7 +251,8 @@ function openIncident(row) {
 function detailContents() {
   const row = selected;
   if (row.simulated) return `${badge(row)}<h2>${esc(row.place)}</h2>`;
-  return `${badge(row)}<h2>${esc(row.place)}</h2><p>${tr('Observed','Diperhatikan')} ${esc(formatTime(row.observed_at))} · ${esc(depthLabel(row.depth))}</p>${row.cleared_at ? `<p>${tr('Reported receded','Dilaporkan surut')} ${esc(formatTime(row.cleared_at))}</p>` : ''}<p>${row.report_count} ${tr(row.report_count === 1 ? 'community report' : 'community reports','laporan komuniti')}</p><div class="detail-actions"><button id="share-incident" class="button secondary">${icon('share')} ${tr('Share','Kongsi')}</button><button id="confirm-incident" class="button secondary">${tr('Still flooded','Masih banjir')}</button><button id="clear-incident" class="button secondary">${tr('Water receded','Air surut')}</button></div>`;
+  const photo = row.photo_id ? `<img class="incident-photo" src="/api/incident-photos/${encodeURIComponent(row.photo_id)}" alt="${esc(tr('Flood report photo','Foto laporan banjir'))}" loading="lazy" style="display:block;width:100%;max-height:180px;object-fit:contain">` : '';
+  return `${badge(row)}<h2>${esc(row.place)}</h2><p>${tr('Observed','Diperhatikan')} ${esc(formatTime(row.observed_at))} · ${esc(depthLabel(row.depth))}</p>${row.cleared_at ? `<p>${tr('Reported receded','Dilaporkan surut')} ${esc(formatTime(row.cleared_at))}</p>` : ''}${photo}<p>${row.report_count} ${tr(row.report_count === 1 ? 'community report' : 'community reports','laporan komuniti')}</p><div class="detail-actions"><button id="share-incident" class="button secondary">${icon('share')} ${tr('Share','Kongsi')}</button><button id="confirm-incident" class="button secondary">${tr('Still flooded','Masih banjir')}</button><button id="clear-incident" class="button secondary">${tr('Water receded','Air surut')}</button></div>`;
 }
 function renderDetail() {
   $('map-detail').hidden = !selected;

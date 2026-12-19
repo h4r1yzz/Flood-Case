@@ -63,7 +63,9 @@ function publicCoordinates(lat, lng) {
 }
 
 const projection = `id, place, lat, lng, depth, status, first_at, observed_at, cleared_at, version,
-  (SELECT COUNT(*) FROM observations o WHERE o.incident_id=i.id AND o.status='accepted' AND o.kind='flood') AS report_count`;
+  (SELECT COUNT(*) FROM observations o WHERE o.incident_id=i.id AND o.status='accepted' AND o.kind='flood') AS report_count,
+  (SELECT o.id FROM observations o WHERE o.incident_id=i.id AND o.status='accepted'
+    AND o.kind='flood' AND o.photo=2 ORDER BY o.observed_at DESC, o.id LIMIT 1) AS photo_id`;
 
 async function list(url, db) {
   const id = url.searchParams.get('id');
@@ -133,11 +135,14 @@ function cleanPhoto(bytes) {
 async function attach(request, env, id) {
   const key = request.headers.get('x-attachment-key');
   if (!key || !env.BUCKET) throw new HttpError(env.BUCKET ? 403 : 503, 'Photo upload is unavailable.');
-  const entry = await env.DB.prepare('SELECT attachment_hash,received_at FROM observations WHERE id=?').bind(id).first();
-  if (!entry || entry.attachment_hash !== await sha(key) || entry.received_at < Date.now() - sixHours) throw new HttpError(403, 'Photo upload link has expired.');
+  const entry = await env.DB.prepare('SELECT attachment_hash,received_at,status FROM observations WHERE id=?').bind(id).first();
+  if (!entry || entry.status !== 'pending' || entry.attachment_hash !== await sha(key) || entry.received_at < Date.now() - sixHours) throw new HttpError(403, 'Photo upload link has expired.');
   const image = cleanPhoto(await readBytes(request, photoLimit));
-  await env.BUCKET.put(id, image, { httpMetadata: { contentType: 'image/jpeg' } });
-  await env.DB.prepare('UPDATE observations SET photo=1 WHERE id=?').bind(id).run();
+  // 1 is review-only. 2 is eligible for publication after approval.
+  const visibility = request.headers.get('x-photo-publication') === 'approved' ? 2 : 1;
+  const objectKey = visibility === 2 ? `publishable-${id}` : id;
+  await env.BUCKET.put(objectKey, image, { httpMetadata: { contentType: 'image/jpeg' } });
+  await env.DB.prepare("UPDATE observations SET photo=? WHERE id=? AND status='pending'").bind(visibility, id).run();
   return json({ uploaded: true });
 }
 
@@ -237,6 +242,15 @@ export default {
       if (pathname === '/api/reports' && method === 'POST') return await submit(request, env.DB);
       const upload = pathname.match(/^\/api\/reports\/([a-f0-9-]{36})\/attachment$/);
       if (upload && method === 'POST') return await attach(request, env, upload[1]);
+      const publicPhoto = pathname.match(/^\/api\/incident-photos\/([a-f0-9-]{36})$/);
+      if (publicPhoto && method === 'GET' && env.BUCKET) {
+        const observation = await env.DB.prepare(`SELECT o.id FROM observations o JOIN incidents i ON i.id=o.incident_id
+          WHERE o.id=? AND o.status='accepted' AND o.kind='flood' AND o.photo=2 AND i.status!='hidden'`).bind(publicPhoto[1]).first();
+        if (observation) {
+          const image = await env.BUCKET.get(`publishable-${observation.id}`);
+          if (image) return new Response(image.body, { headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
+        }
+      }
       if (pathname.startsWith('/api/moderation/')) {
         const actor = moderator(request, env);
         if (!actor) throw new HttpError(403, 'Moderator access is required.');
@@ -244,7 +258,8 @@ export default {
         if (pathname === '/api/moderation/actions' && method === 'POST') return await moderate(request, env.DB, actor);
         const photo = pathname.match(/^\/api\/moderation\/photos\/([a-f0-9-]{36})$/);
         if (photo && method === 'GET') {
-          const image = await env.BUCKET?.get(photo[1]);
+          const entry = await env.DB.prepare('SELECT photo FROM observations WHERE id=?').bind(photo[1]).first();
+          const image = entry?.photo ? await env.BUCKET?.get(entry.photo === 2 ? `publishable-${photo[1]}` : photo[1]) : null;
           if (image) return new Response(image.body, { headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } });
         }
       }

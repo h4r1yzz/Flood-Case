@@ -46,10 +46,10 @@ async function submit(report) {
   return receipt;
 }
 
-async function photo(fileId, receipt, key) {
+async function photo(fileId, receipt, key, publishPhoto) {
   const image = await downloadTelegramPhoto(fileId, telegram, request, token);
   const response = await request(new URL(`/api/reports/${receipt}/attachment`, site), {
-    method: 'POST', headers: { ...headers, 'Content-Type': 'image/jpeg', 'x-attachment-key': key }, body: image,
+    method: 'POST', headers: { ...headers, 'Content-Type': 'image/jpeg', 'x-attachment-key': key, ...(publishPhoto ? { 'x-photo-publication': 'approved' } : {}) }, body: image,
   });
   if (!response.ok) throw new Error('Photo attachment unavailable');
 }

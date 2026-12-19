@@ -67,12 +67,12 @@ export async function POST(request) {
     return (await response.json()).receipt;
   }
 
-  async function photo(fileId, receipt, attachmentKey) {
+  async function photo(fileId, receipt, attachmentKey, publishPhoto) {
     const download = (url) => fetch(url, { redirect: 'error', signal: AbortSignal.timeout(8000) });
     const image = await downloadTelegramPhoto(fileId, telegram, download, token);
     const response = await service.fetch(new Request(`${website}/api/reports/${receipt}/attachment`, {
       method: 'POST',
-      headers: { 'Content-Type': 'image/jpeg', 'x-attachment-key': attachmentKey },
+      headers: { 'Content-Type': 'image/jpeg', 'x-attachment-key': attachmentKey, ...(publishPhoto ? { 'x-photo-publication': 'approved' } : {}) },
       body: image,
     }), { DB: db, BUCKET: bucket });
     if (!response.ok) throw new Error('Photo attachment failed');
