@@ -57,6 +57,46 @@ export async function POST(request) {
     return (await response.json()).result;
   }
 
+  async function sendPhoto(body) {
+    const form = new FormData();
+    form.set('chat_id', String(body.chat_id));
+    form.set('photo', new Blob([body.photo], { type: 'image/jpeg' }), 'flood-report.jpg');
+    if (body.caption) form.set('caption', body.caption);
+    if (body.parse_mode) form.set('parse_mode', body.parse_mode);
+    if (body.reply_markup) form.set('reply_markup', JSON.stringify(body.reply_markup));
+    const response = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+      method: 'POST',
+      body: form,
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!response.ok) throw new Error('Telegram photo request failed');
+    return (await response.json()).result;
+  }
+
+  const month = 30 * 24 * 60 * 60_000;
+  async function incidentList() {
+    const response = await service.fetch(new Request(`${website}/api/incidents?view=history`), { DB: db });
+    if (!response.ok) throw new Error('Flood information unavailable');
+    return (await response.json()).incidents.filter((incident) => Number(incident.observed_at) >= Date.now() - month || Number(incident.cleared_at || 0) >= Date.now() - month);
+  }
+
+  async function loadHotspot(id) {
+    const response = await service.fetch(new Request(`${website}/api/incidents?id=${encodeURIComponent(id)}`), { DB: db });
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error('Hotspot unavailable');
+    return response.json();
+  }
+
+  async function loadPhoto(id) {
+    if (!bucket || !/^[a-f0-9-]{36}$/i.test(id)) return null;
+    const observation = await db.prepare(`SELECT o.id FROM observations o JOIN incidents i ON i.id=o.incident_id
+      WHERE o.id=? AND o.status='accepted' AND o.kind='flood' AND o.photo=2 AND i.status!='hidden'`).bind(id).first();
+    if (!observation) return null;
+    const image = await bucket.get(`publishable-${id}`);
+    if (!image) return null;
+    return new Uint8Array(await new Response(image.body).arrayBuffer());
+  }
+
   async function submit(report) {
     const response = await service.fetch(new Request(`${website}/api/reports`, {
       method: 'POST',
@@ -79,7 +119,10 @@ export async function POST(request) {
   }
 
   try {
-    await processTelegram(await request.json(), { telegram, store, submit, photo, website, photos: Boolean(bucket) });
+    await processTelegram(await request.json(), {
+      telegram, sendPhoto, store, submit, photo, website, photos: Boolean(bucket),
+      loadHotspots: incidentList, loadHotspot, loadPhoto,
+    });
     return Response.json({ ok: true });
   } catch {
     console.error('Telegram webhook could not process update');

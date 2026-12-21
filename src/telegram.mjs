@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { isMalaysiaLocation } from '../public/malaysia.mjs';
 import { districtsIn, searchGazetteer, states } from './gazetteer.mjs';
 import { placeName } from './place-name.mjs';
+import { sendHotspotDetail, sendHotspotList } from './telegram-hotspots.mjs';
 
 const depthLabels = { shallow: '< 15 cm', medium: '15–49 cm', deep: '≥ 50 cm' };
 const timeOptions = { now: 0, fifteen: 15, hour: 60 };
@@ -19,7 +20,7 @@ function button(draft, action, text) {
 }
 
 export async function processTelegram(update, deps) {
-  const { telegram, store, submit, photo, website, photos = true, now = Date.now } = deps;
+  const { telegram, sendPhoto, store, submit, photo, website, photos = true, now = Date.now, loadHotspots, loadHotspot, loadPhoto } = deps;
   const message = update.message;
   const callback = update.callback_query;
   const chat = (message ?? callback?.message)?.chat;
@@ -28,7 +29,12 @@ export async function processTelegram(update, deps) {
   const save = (value) => store.save(chat.id, value, now());
   const send = (text, reply_markup) => telegram('sendMessage', { chat_id: chat.id, text, reply_markup });
   const inline = (rows) => ({ inline_keyboard: rows });
-  const command = message?.text?.match(/^\/(start|report|cancel|map|language)(?:@\w+)?(?:\s|$)/)?.[1];
+  const command = message?.text?.match(/^\/(start|report|cancel|map|language|hotspots)(?:@\w+)?(?:\s|$)/)?.[1];
+  const startPayload = command === 'start' ? message.text.trim().split(/\s+/)[1] : '';
+  const showHotspots = async (page = 0) => {
+    if (!loadHotspots) return send(copy('Malaysia flood map', 'Peta banjir Malaysia'), mapLink);
+    return sendHotspotList({ telegram, sendPhoto, chatId: chat.id, copy, language, website, now: now(), loadHotspots, loadPhoto, page });
+  };
   const languageChoice = callback?.data?.match(/^language:(en|ms)$/)?.[1];
   const preferred = await store.getLanguage(chat.id);
   const language = languageChoice ?? preferred ?? 'en';
@@ -90,7 +96,7 @@ export async function processTelegram(update, deps) {
   if (languageChoice) {
     await telegram('answerCallbackQuery', { callback_query_id: callback.id });
     await store.setLanguage(chat.id, languageChoice);
-    if (!draft || draft.step === 'done') return startReport();
+    if (!draft || draft.step === 'done') return showHotspots();
     if (draft.step === 'location') {
       if (draft.pick === 'district') return askDistricts(draft, draft.page ?? 0);
       if (draft.pick === 'search') return askSearch(draft);
@@ -100,12 +106,24 @@ export async function processTelegram(update, deps) {
   }
   if (command === 'language') return chooseLanguage();
   if (command === 'map') return send(copy('Malaysia flood map', 'Peta banjir Malaysia'), mapLink);
+  if (command === 'hotspots') return preferred || languageChoice ? showHotspots() : chooseLanguage();
+  const hotspotAction = callback?.data?.match(/^hs:(list|detail|report)(?::(.+))?$/);
+  if (hotspotAction) {
+    await telegram('answerCallbackQuery', { callback_query_id: callback.id });
+    if (hotspotAction[1] === 'report') return startReport();
+    if (hotspotAction[1] === 'list') return showHotspots(Number(hotspotAction[2]) || 0);
+    if (!loadHotspot) return showHotspots();
+    return sendHotspotDetail({ telegram, sendPhoto, chatId: chat.id, copy, language, website, now: now(), loadHotspot, loadPhoto, id: hotspotAction[2] });
+  }
   if (command === 'cancel') {
     await store.delete(chat.id);
     return send(copy('Draft cancelled. Send /report to start again.', 'Draf dibatalkan. Taip /report untuk mula semula.'), removeKeyboard);
   }
-  if (command === 'report' || command === 'start') {
+  if (command === 'report' || (command === 'start' && startPayload === 'report')) {
     return preferred ? startReport() : chooseLanguage();
+  }
+  if (command === 'start') {
+    return preferred ? showHotspots() : chooseLanguage();
   }
 
   let action = message?.text?.match(/^\/(shallow|medium|deep|unknown|now|fifteen|hour|skip|submit)(?:@\w+)?$/)?.[1];

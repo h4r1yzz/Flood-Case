@@ -122,6 +122,8 @@ function setText() {
   $('language-toggle').innerHTML = `${icon('globe')} ${tr('BM','EN')}`;
   $('language-toggle').ariaLabel = tr('Show Bahasa Melayu','Paparkan bahasa Inggeris');
   $('report-button').innerHTML = `${icon('plus')} ${tr('Report flood','Lapor banjir')}`;
+  document.querySelectorAll('[data-nav="hotspots"]').forEach((link) => { link.textContent = tr('Hotspots','Kawasan tumpuan'); });
+  document.querySelectorAll('[data-nav="map"]').forEach((link) => { link.textContent = tr('Live map','Peta langsung'); });
   $('search').placeholder = tr('Search cities and landmarks','Cari bandar dan mercu tanda');
   $('search').ariaLabel = tr('Search a street or landmark','Cari jalan atau mercu tanda');
   $('map-controls').innerHTML = [ ['plus',tr('Zoom in','Zum masuk')],['minus',tr('Zoom out','Zum keluar')],['target',tr('Reset map','Tetapkan semula peta')] ].map(([name,label])=>`<button class="map-control" aria-label="${label}" title="${label}" data-map="${name}">${icon(name)}</button>`).join('');
@@ -366,7 +368,7 @@ function toast(message) {
   toastTimer = setTimeout(()=>$('toast').hidden=true,3300);
 }
 async function share(id) {
-  const link = new URL('/', location.origin);
+  const link = new URL('/map', location.origin);
   if (id) link.searchParams.set('incident',id);
   try {
     if (navigator.share && matchMedia('(pointer:coarse)').matches) await navigator.share({ title:document.title,url:link.href });
@@ -633,6 +635,28 @@ setText();
 setupMap();
 const first = loadRows();
 first.then(async () => {
+  if (params.get('view') === 'history' && view !== 'history') {
+    view = 'history';
+    selected = null;
+    status = 'loading';
+    render();
+    await loadRows();
+  }
+  const place = params.get('place');
+  const lat = Number(params.get('lat'));
+  const lng = Number(params.get('lng'));
+  if (place) {
+    $('search').value = place;
+    if (Number.isFinite(lat) && Number.isFinite(lng) && params.has('lat') && params.has('lng')) {
+      area = [place, lat, lng];
+      map?.easeTo({ center: [lng, lat], zoom: 14, duration: 400 });
+      render();
+    }
+  }
+  if (params.get('report') === '1') {
+    const hotspotPlace = place || '';
+    openReport('flood', hotspotPlace && Number.isFinite(lat) && Number.isFinite(lng) && params.has('lat') ? { place: hotspotPlace, lat, lng } : null);
+  }
   const id = params.get('incident');
   if (!id) return;
   try {

@@ -36,6 +36,39 @@ async function telegram(method, body) {
   return payload.result;
 }
 
+async function sendPhoto(body) {
+  const form = new FormData();
+  form.set('chat_id', String(body.chat_id));
+  form.set('photo', new Blob([body.photo], { type: 'image/jpeg' }), 'flood-report.jpg');
+  if (body.caption) form.set('caption', body.caption);
+  if (body.parse_mode) form.set('parse_mode', body.parse_mode);
+  if (body.reply_markup) form.set('reply_markup', JSON.stringify(body.reply_markup));
+  const response = await request(`https://api.telegram.org/bot${token}/sendPhoto`, { method: 'POST', body: form });
+  const payload = await response.json();
+  if (!response.ok || !payload.ok) throw new Error(`Telegram sendPhoto returned ${response.status}`);
+  return payload.result;
+}
+
+async function loadHotspots() {
+  const response = await request(new URL('/api/incidents?view=history', site), { headers });
+  if (!response.ok) throw new Error('Flood information unavailable');
+  return (await response.json()).incidents;
+}
+
+async function loadHotspot(id) {
+  const response = await request(new URL(`/api/incidents?id=${encodeURIComponent(id)}`, site), { headers });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error('Hotspot unavailable');
+  return response.json();
+}
+
+async function loadPhoto(id) {
+  if (!/^[a-f0-9-]{36}$/i.test(id)) return null;
+  const response = await request(new URL(`/api/incident-photos/${id}`, site), { headers });
+  if (!response.ok || !response.headers.get('content-type')?.startsWith('image/')) return null;
+  return new Uint8Array(await response.arrayBuffer());
+}
+
 async function submit(report) {
   const response = await request(new URL('/api/reports', site), {
     method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(report),
@@ -76,7 +109,7 @@ async function main() {
     getLanguage: (id) => db.prepare('SELECT language FROM language_preferences WHERE chat=?').get(chatKey(id))?.language,
     setLanguage: (id, language) => db.prepare('INSERT OR REPLACE INTO language_preferences VALUES(?,?)').run(chatKey(id), language),
   };
-  const deps = { telegram, store, submit, photo, website: map.href };
+  const deps = { telegram, sendPhoto, store, submit, photo, website: map.href, loadHotspots, loadHotspot, loadPhoto };
   console.log(`Telegram reporting active at https://t.me/${bot.username}?start=report`);
   let offset = db.prepare('SELECT offset FROM position WHERE id=1 AND updated>=?').get(Date.now() - 6 * 86400_000)?.offset;
   try {

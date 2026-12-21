@@ -1,44 +1,40 @@
-import MapScripts from './map-scripts';
+import Script from 'next/script';
 
-export default function Home() {
+export const metadata = {
+  title: 'Banjir Malaysia · Hotspots',
+  description: 'See flood hotspots across Malaysia, with community reports and photos.',
+};
+
+export default function Hotspots() {
   return (
     <>
-      <header className="topbar">
-        <a className="brand" href="/" aria-label="Banjir Malaysia" id="home-link">
-          <span className="brand-mark" data-icon="waves"></span><span>Banjir<span className="brand-muted"> Malaysia</span></span>
+      <header className="topbar hotspot-topbar">
+        <a className="brand" href="/" aria-label="Banjir Malaysia">
+          <span className="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M2 8c3-3 5 3 8 0s5 3 8 0 3 0 4 1M2 15c3-3 5 3 8 0s5 3 8 0 3 0 4 1" /></svg>
+          </span>
+          <span>Banjir<span className="brand-muted"> Malaysia</span></span>
         </a>
         <div className="header-actions">
-          <button className="language" id="language-toggle" type="button"></button>
-          <button className="button primary" id="report-button" type="button"></button>
+          <nav className="site-nav" aria-label="Pages">
+            <a href="/" aria-current="page" data-nav="hotspots">Hotspots</a>
+            <a href="/map" data-nav="map">Live map</a>
+          </nav>
+          <button className="language" id="language-toggle" type="button">BM</button>
+          <a className="button primary" id="report-button" href="/map?report=1">+ Report flood</a>
         </div>
       </header>
-      <main className="page">
-        <section className="map-layout" aria-label="Flood observations">
-          <aside className="reports-panel" id="reports-panel">
-            <div className="panel-top">
-              <label className="search" htmlFor="search"><span data-icon="search"></span><input id="search" type="search" autoComplete="off" /></label>
-              <div id="suggestions" className="suggestions" hidden></div>
-              <div id="tabs" className="tabs" aria-label="Report views"></div>
-              <div className="panel-heading"><h2 id="list-title"></h2><span id="count" className="count"></span></div>
-            </div>
-            <div className="reports" id="reports"></div>
-            <div className="source-card" id="official"></div>
-          </aside>
-          <div className="map-panel" id="map-panel">
-            <div className="map-canvas" id="map" aria-label="Map of Malaysia"></div>
-            <div className="map-fallback" id="map-fallback" hidden></div>
-            <div className="map-place" id="map-place"></div>
-            <div className="map-controls" id="map-controls"></div>
-            <div className="map-legend" id="map-legend"></div>
-            <div className="map-detail" id="map-detail" hidden></div>
-          </div>
-        </section>
-        <button className="button secondary mobile-view" id="mobile-view" type="button"></button>
-        <footer className="foot" id="footer"></footer>
+      <div className="alert-strip" id="alert-strip">
+        <div className="alert-items" id="alert-items"></div>
+        <a className="alert-map" href="/map">Open live map →</a>
+      </div>
+      <main className="hotspot-home" id="hotspot-home" aria-live="polite">
+        <p className="hotspot-loading">Loading hotspots…</p>
       </main>
-      <dialog id="dialog" className="modal"><div id="modal-body"></div></dialog>
-      <div className="toast" id="toast" role="status" hidden></div>
-      <MapScripts />
+      <footer className="hotspot-footer">
+        <p><span id="footer-official">Official sources:</span> <a href="https://www.met.gov.my/" target="_blank" rel="noopener noreferrer">MET Malaysia</a> · <a href="https://publicinfobanjir.water.gov.my/" target="_blank" rel="noopener noreferrer">Public InfoBanjir</a></p>
+      </footer>
+      <Script src="/hotspots.js" type="module" strategy="afterInteractive" />
     </>
   );
 }
