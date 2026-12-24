@@ -88,7 +88,10 @@ export async function processTelegram(update, deps) {
   };
 
   const askDepth = async (next) => {
-    const question = copy('Which picture looks like the water?', 'Air macam gambar mana?');
+    const question = copy(
+      'Which picture looks like the water?\n1 · Ankle-deep · under 15 cm\n2 · Knee-deep · 15 to 49 cm\n3 · Waist-deep · 50 cm or more',
+      'Air macam gambar mana?\n1 · Paras buku lali · bawah 15 cm\n2 · Paras lutut · 15 hingga 49 cm\n3 · Paras pinggang · 50 cm atau lebih',
+    );
     const markup = inline([
       [button(next, '1', '1'), button(next, '2', '2'), button(next, '3', '3')],
       [button(next, 'padam', copy('Delete', 'Padam'))],
@@ -98,7 +101,7 @@ export async function processTelegram(update, deps) {
     if (guide && sendPhoto) {
       await sendPhoto({ chat_id: chat.id, photo: guide, caption: question, reply_markup: markup, filename: 'depth-guide.png', type: 'image/png' });
     } else {
-      await send(`${question}\n1 · ${copy('Ankle-deep', 'Paras buku lali')}\n2 · ${copy('Knee-deep', 'Paras lutut')}\n3 · ${copy('Waist-deep', 'Paras pinggang')}`, markup);
+      await send(question, markup);
     }
     await save({ ...next, step: 'depth' });
   };
