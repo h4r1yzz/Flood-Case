@@ -123,7 +123,15 @@ export async function POST(request) {
     await processTelegram(await request.json(), {
       telegram, sendPhoto, store, submit, photo, website, photos: Boolean(bucket),
       loadHotspots: incidentList, loadHotspot, loadPhoto,
-      loadDepthGuide: async () => new Uint8Array(await readFile('public/depth-guide.png')),
+      loadDepthGuide: async () => {
+        try {
+          const response = await fetch(`${website}/depth-guide.png`, { signal: AbortSignal.timeout(8000) });
+          if (response.ok && response.headers.get('content-type')?.startsWith('image/')) {
+            return new Uint8Array(await response.arrayBuffer());
+          }
+        } catch {}
+        return new Uint8Array(await readFile('public/depth-guide.png'));
+      },
     });
     return Response.json({ ok: true });
   } catch {
