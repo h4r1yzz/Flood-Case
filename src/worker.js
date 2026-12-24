@@ -269,8 +269,21 @@ export default {
         if (!isMalaysiaLocation(lat, lng)) throw new HttpError(422, 'Place the pin within Malaysia.');
         return json({ place: await placeName(lat, lng, url.searchParams.get('lang') === 'ms' ? 'ms' : 'en') });
       }
+      if (pathname === '/api/hotspots' && method === 'GET') {
+        const areas = await env.DB.prepare('SELECT id, name, west, south, east, north FROM service_areas ORDER BY name').all();
+        const hotspots = await env.DB.prepare('SELECT slug, name, landmark, area_id, lat, lng, aliases, sort_order FROM hotspots WHERE active = true ORDER BY sort_order, name').all();
+        return json({ areas: areas.results, hotspots: hotspots.results });
+      }
       if (pathname === '/api/incidents' && method === 'GET') return await list(url, env.DB);
       if (pathname === '/api/official-context' && method === 'GET') return await official();
+      if (pathname === '/api/news' && method === 'GET') {
+        try {
+          const { results } = await env.DB.prepare('SELECT id, source, source_url, title, summary, places, published_at, image_url, kind FROM news_items ORDER BY published_at DESC LIMIT 8').all();
+          return json({ items: results });
+        } catch {
+          return json({ items: [] });
+        }
+      }
       if (pathname === '/api/reports' && method === 'POST') return await submit(request, env.DB);
       const upload = pathname.match(/^\/api\/reports\/([a-f0-9-]{36})\/attachment$/);
       if (upload && method === 'POST') return await attach(request, env, upload[1]);

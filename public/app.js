@@ -4,7 +4,7 @@ import { searchLocalPlaces } from './places.mjs';
 const $ = (name) => document.getElementById(name);
 const dialog = $('dialog');
 const params = new URLSearchParams(location.search);
-const center = [109.6, 4.3];
+const center = [101.55, 3.04];
 const sixHours = 6 * 60 * 60_000;
 const timeZone = 'Asia/Kuala_Lumpur';
 const sampleStories = {
@@ -148,7 +148,7 @@ async function loadRows() {
     const data = await api(`/api/incidents?view=${view}`);
     if (generation !== retrieval) return;
     let incidents = data.incidents;
-    if (!incidents.length) {
+    if (!data.incidents.length) {
       const { locations } = await api('/api/simulated-incidents');
       if (generation !== retrieval) return;
       incidents = locations.map(inventSample);
@@ -272,7 +272,7 @@ function setupMap() {
   fallback.hidden = false;
   fallback.textContent = tr('Loading map…','Memuatkan peta…');
   try {
-    map = createMap($('map'), center, 5, () => {
+    map = createMap($('map'), center, 11, () => {
       fallback.hidden = true;
       syncMarkers(shownRows());
     }, showMapFallback);
@@ -455,7 +455,7 @@ function openReport(kind='flood', incident=null) {
     $('place-matches').innerHTML = reportMatches.length ? reportMatches.map((entry,i)=>`<button type="button" data-report-place="${i}">${esc(entry.name)}</button>`).join('') : `<div class="empty">${tr('No matching place. You can still drop a pin.','Tiada tempat sepadan. Anda masih boleh meletakkan pin.')}</div>`;
   };
   try {
-    picker = createMap($('picker'), pin ? [pin.lng,pin.lat] : center, pin ? 13 : 5);
+    picker = createMap($('picker'), pin ? [pin.lng,pin.lat] : center, pin ? 13 : 11);
     if (!pin) picker.fitBounds(malaysiaBounds, { padding: 12, duration: 0 });
     picker.on('click',(event)=>setPin({ lat:event.lngLat.lat,lng:event.lngLat.lng,method:'pin',accuracy:null }));
   } catch { $('picker').hidden = true; }
@@ -631,9 +631,18 @@ document.addEventListener('click',(event)=>{
     else toast(tr('Could not copy the reference.','Tidak dapat menyalin rujukan.'));
   }
 });
-setText();
-setupMap();
-const first = loadRows();
+async function startMap() {
+  setText();
+  setupMap();
+  const first = loadRows();
+  await first;
+  return first;
+}
+const first = startMap().catch(() => {
+  status = 'error';
+  setText();
+  setupMap();
+});
 first.then(async () => {
   if (params.get('view') === 'history' && view !== 'history') {
     view = 'history';

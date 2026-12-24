@@ -1,6 +1,7 @@
 import { createPhotoStorage } from '../../../src/photo-storage.mjs';
 import { downloadTelegramPhoto } from '../../../src/telegram-photo.mjs';
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { postgresDatabase } from '../../../scripts/postgres.mjs';
 import { processTelegram } from '../../../src/telegram.mjs';
 import service from '../../../src/worker.js';
@@ -60,7 +61,7 @@ export async function POST(request) {
   async function sendPhoto(body) {
     const form = new FormData();
     form.set('chat_id', String(body.chat_id));
-    form.set('photo', new Blob([body.photo], { type: 'image/jpeg' }), 'flood-report.jpg');
+    form.set('photo', new Blob([body.photo], { type: body.type || 'image/jpeg' }), body.filename || 'flood-report.jpg');
     if (body.caption) form.set('caption', body.caption);
     if (body.parse_mode) form.set('parse_mode', body.parse_mode);
     if (body.reply_markup) form.set('reply_markup', JSON.stringify(body.reply_markup));
@@ -122,6 +123,7 @@ export async function POST(request) {
     await processTelegram(await request.json(), {
       telegram, sendPhoto, store, submit, photo, website, photos: Boolean(bucket),
       loadHotspots: incidentList, loadHotspot, loadPhoto,
+      loadDepthGuide: async () => new Uint8Array(await readFile('public/depth-guide.png')),
     });
     return Response.json({ ok: true });
   } catch {

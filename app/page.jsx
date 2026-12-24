@@ -2,7 +2,7 @@ import Script from 'next/script';
 
 export const metadata = {
   title: 'Banjir Malaysia · Hotspots',
-  description: 'See flood hotspots across Malaysia, with community reports and photos.',
+  description: 'See flood hotspots and community reports, including Shah Alam and Puchong.',
 };
 
 export default function Hotspots() {

@@ -1,6 +1,6 @@
 import { downloadTelegramPhoto } from '../src/telegram-photo.mjs';
 import { createHmac } from 'node:crypto';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -39,7 +39,7 @@ async function telegram(method, body) {
 async function sendPhoto(body) {
   const form = new FormData();
   form.set('chat_id', String(body.chat_id));
-  form.set('photo', new Blob([body.photo], { type: 'image/jpeg' }), 'flood-report.jpg');
+  form.set('photo', new Blob([body.photo], { type: body.type || 'image/jpeg' }), body.filename || 'flood-report.jpg');
   if (body.caption) form.set('caption', body.caption);
   if (body.parse_mode) form.set('parse_mode', body.parse_mode);
   if (body.reply_markup) form.set('reply_markup', JSON.stringify(body.reply_markup));
@@ -109,7 +109,8 @@ async function main() {
     getLanguage: (id) => db.prepare('SELECT language FROM language_preferences WHERE chat=?').get(chatKey(id))?.language,
     setLanguage: (id, language) => db.prepare('INSERT OR REPLACE INTO language_preferences VALUES(?,?)').run(chatKey(id), language),
   };
-  const deps = { telegram, sendPhoto, store, submit, photo, website: map.href, loadHotspots, loadHotspot, loadPhoto };
+  const loadDepthGuide = async () => new Uint8Array(await readFile(new URL('../public/depth-guide.png', import.meta.url)));
+  const deps = { telegram, sendPhoto, store, submit, photo, website: map.href, loadHotspots, loadHotspot, loadPhoto, loadDepthGuide };
   console.log(`Telegram reporting active at https://t.me/${bot.username}?start=report`);
   let offset = db.prepare('SELECT offset FROM position WHERE id=1 AND updated>=?').get(Date.now() - 6 * 86400_000)?.offset;
   try {

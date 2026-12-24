@@ -1,14 +1,11 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { isMalaysiaLocation } from '../public/malaysia.mjs';
-import { districtsIn, searchGazetteer, states } from './gazetteer.mjs';
+import { searchGazetteer } from './gazetteer.mjs';
 import { placeName } from './place-name.mjs';
 import { sendHotspotDetail, sendHotspotList } from './telegram-hotspots.mjs';
 
-const depthLabels = { shallow: '< 15 cm', medium: '15–49 cm', deep: '≥ 50 cm' };
-const timeOptions = { now: 0, fifteen: 15, hour: 60 };
-const pageSize = 8;
+const depthChoices = { 1: 'shallow', 2: 'medium', 3: 'deep', shallow: 'shallow', medium: 'medium', deep: 'deep', unknown: 'unknown' };
 const removeKeyboard = { remove_keyboard: true };
-const own = (obj, key) => Object.hasOwn(obj, key);
 
 function typedLocation(text) {
   const match = text?.match(/^\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$/);
@@ -19,8 +16,35 @@ function button(draft, action, text) {
   return { text, callback_data: `${draft.submissionId}:${action}` };
 }
 
+function messageTime(message, now) {
+  const sent = Number(message?.date) * 1000;
+  return Number.isSafeInteger(sent) && sent > 0 ? Math.min(sent, now) : now;
+}
+
+function depthFromText(text) {
+  const value = String(text || '').toLowerCase();
+  if (/paras\s*pinggang|waist|≥\s*50|>=\s*50/.test(value)) return 'deep';
+  if (/paras\s*lutut|knee|15\s*[–-]\s*49/.test(value)) return 'medium';
+  if (/paras\s*buku\s*lali|buku lali|ankle|<\s*15/.test(value)) return 'shallow';
+  return '';
+}
+
+function placeQuery(text) {
+  return String(text || '')
+    .replace(/paras\s*(buku\s*lali|lutut|pinggang)/gi, ' ')
+    .replace(/\b(ankle|knee|waist)(-|\s)?deep\b/gi, ' ')
+    .replace(/[<>≥=]?\s*\d+\s*(cm|–|-)\s*\d*\s*cm?/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function photoId(message) {
+  const images = message?.photo ?? [];
+  return images.filter((image) => !image.file_size || image.file_size <= 3 * 1024 * 1024).at(-1)?.file_id || '';
+}
+
 export async function processTelegram(update, deps) {
-  const { telegram, sendPhoto, store, submit, photo, website, photos = true, now = Date.now, loadHotspots, loadHotspot, loadPhoto } = deps;
+  const { telegram, sendPhoto, store, submit, photo, website, now = Date.now, loadHotspots, loadHotspot, loadPhoto, loadDepthGuide } = deps;
   const message = update.message;
   const callback = update.callback_query;
   const chat = (message ?? callback?.message)?.chat;
@@ -39,69 +63,83 @@ export async function processTelegram(update, deps) {
   const preferred = await store.getLanguage(chat.id);
   const language = languageChoice ?? preferred ?? 'en';
   const copy = (english, malay) => language === 'ms' ? malay : english;
-  const depths = { ...depthLabels, unknown: copy('Unsure', 'Tak pasti') };
-  const originPrompt = copy('Choose a state, then a district, then type a place name. You can also send a pin, share your location, or enter latitude and longitude.', 'Pilih negeri, kemudian daerah, kemudian taip nama tempat. Anda juga boleh hantar pin, kongsi lokasi, atau masukkan latitud dan longitud.');
   const locationKeyboard = { keyboard: [[{ text: copy('Share my location', 'Kongsi lokasi saya'), request_location: true }]], resize_keyboard: true, one_time_keyboard: true };
   const mapLink = inline([[{ text: copy('Open map', 'Buka peta'), url: website }]]);
   const chooseLanguage = () => send('Choose a language.\nPilih bahasa.', inline([[{ text: 'English', callback_data: 'language:en' }, { text: 'Bahasa Melayu (Malaysia)', callback_data: 'language:ms' }]]));
-  const pagedButtons = (draft, items, prefix, page = 0) => {
-    const start = page * pageSize;
-    const rows = [];
-    for (let index = start; index < Math.min(start + pageSize, items.length); index += 2) {
-      rows.push(items.slice(index, index + 2).map((item, offset) => button(draft, `${prefix}${index + offset}`, item.name)));
-    }
-    const nav = [];
-    if (page > 0) nav.push(button(draft, `g${page - 1}`, copy('Previous', 'Sebelumnya')));
-    if (start + pageSize < items.length) nav.push(button(draft, `g${page + 1}`, copy('More', 'Lagi')));
-    if (draft.pick !== 'state') nav.push(button(draft, 'back', copy('Back', 'Kembali')));
-    if (nav.length) rows.push(nav);
-    return inline(rows);
+  const placePrompt = copy(
+    'Send your location, or type the place name. A photo and a short caption are optional.',
+    'Hantar lokasi anda, atau taip nama tempat. Gambar dan kapsyen ringkas adalah pilihan.',
+  );
+
+  const askPlace = async (next) => {
+    await send(placePrompt, locationKeyboard);
+    await save({ ...next, step: 'location', matches: [] });
   };
-  const askStates = async (draft, page = 0) => {
-    await send(originPrompt, locationKeyboard);
-    await send(copy('Choose a state', 'Pilih negeri'), pagedButtons({ ...draft, pick: 'state' }, states, 's', page));
-    await save({ ...draft, step: 'location', pick: 'state', page, state: '', district: '', matches: [] });
-  };
-  const askDistricts = async (draft, page = 0) => {
-    const items = districtsIn(draft.state);
-    if (!items.length) return askSearch({ ...draft, district: '' });
-    await send(`${copy('Choose a district in', 'Pilih daerah di')} ${draft.state}`, pagedButtons({ ...draft, pick: 'district' }, items, 'd', page));
-    await save({ ...draft, step: 'location', pick: 'district', page, district: '', matches: [] });
-  };
-  const askSearch = async (draft) => {
-    const area = draft.district || draft.state;
-    await send(copy(`Type a place name in ${area}, or use ${area}.`, `Taip nama tempat di ${area}, atau guna ${area}.`), inline([[button(draft, 'use', copy(`Use ${area}`, `Guna ${area}`))], [button(draft, 'back', copy('Back', 'Kembali'))]]));
-    await save({ ...draft, step: 'location', pick: 'search', matches: [] });
-  };
+
   const startReport = async () => {
-    await askStates({ submissionId: randomUUID(), attachmentKey: randomBytes(32).toString('hex') });
+    await askPlace({
+      submissionId: randomUUID(),
+      attachmentKey: randomBytes(32).toString('hex'),
+      observedAt: 0,
+      fileId: '',
+      note: '',
+      depth: '',
+    });
   };
-  const acceptLocation = async (draft, lat, lng, place) => {
+
+  const askDepth = async (next) => {
+    const question = copy('Which picture looks like the water?', 'Air macam gambar mana?');
+    const markup = inline([
+      [button(next, '1', '1'), button(next, '2', '2'), button(next, '3', '3')],
+      [button(next, 'padam', copy('Delete', 'Padam'))],
+    ]);
+    let guide = null;
+    try { guide = loadDepthGuide ? await loadDepthGuide() : null; } catch { guide = null; }
+    if (guide && sendPhoto) {
+      await sendPhoto({ chat_id: chat.id, photo: guide, caption: question, reply_markup: markup, filename: 'depth-guide.png', type: 'image/png' });
+    } else {
+      await send(`${question}\n1 · ${copy('Ankle-deep', 'Paras buku lali')}\n2 · ${copy('Knee-deep', 'Paras lutut')}\n3 · ${copy('Waist-deep', 'Paras pinggang')}`, markup);
+    }
+    await save({ ...next, step: 'depth' });
+  };
+
+  const publish = async (next) => {
+    const observedAt = next.observedAt || now();
+    const receipt = next.receipt ?? await submit({
+      lat: next.lat, lng: next.lng, place: next.place, depth: next.depth || 'unknown', observedAt,
+      submissionId: next.submissionId, attachmentKey: next.attachmentKey, note: next.note || '',
+      kind: 'flood', method: 'pin', source: 'telegram',
+    });
+    await save({ ...next, receipt, step: 'done' });
+    let photoFailed = false;
+    if (next.fileId) {
+      try { await photo(next.fileId, receipt, next.attachmentKey, true); }
+      catch { photoFailed = true; }
+    }
+    await send(`${copy('Report published. It is now on the map.', 'Laporan sudah masuk peta. Terima kasih.')}${photoFailed ? `\n\n${copy('The report was saved. The photo could not be attached.', 'Laporan sudah disimpan. Gambar tidak dapat dilampirkan.')}` : ''}`, { inline_keyboard: mapLink.inline_keyboard });
+  };
+
+  const acceptLocation = async (next, lat, lng, place) => {
+    const ready = { ...next, lat, lng, place, observedAt: next.observedAt || messageTime(message, now()) };
     await send(`${copy('Location received', 'Lokasi diterima')}: ${place}`, removeKeyboard);
-    await send(copy('How deep was the floodwater?', 'Berapa dalam air banjir ketika itu?'), inline(Object.entries(depths).map(([key, label]) => [button(draft, key, label)])));
-    await save({ ...draft, lat, lng, place, step: 'depth' });
+    if (ready.depth) return publish(ready);
+    return askDepth(ready);
   };
 
-  async function reviewReport(draft, fileId) {
-    const time = new Intl.DateTimeFormat(copy('en-MY', 'ms-MY'), { timeZone: 'Asia/Kuala_Lumpur', dateStyle: 'short', timeStyle: 'short' }).format(draft.observedAt);
-    await send(`${copy('Review your report', 'Semak laporan anda')}\n${copy('Location', 'Lokasi')} ${draft.place || `${draft.lat.toFixed(5)}, ${draft.lng.toFixed(5)}`}\n${copy('Depth', 'Kedalaman')} ${depths[draft.depth]}\n${copy('Observation time', 'Masa kejadian')} ${time} MYT${draft.note ? `\n${copy('Note', 'Nota')} ${draft.note}` : ''}${fileId ? `\n${copy('Photo attached', 'Gambar dilampirkan')}` : ''}`, inline([[button(draft, 'submit', copy('Submit report', 'Hantar laporan'))]]));
-    await save({ ...draft, fileId, step: 'review' });
-  }
-
-  async function askNote(draft, fileId) {
-    await send(copy('Add a short note if you can, such as the nearest junction or whether cars can pass. Or continue without a note.', 'Jika boleh, tambah nota ringkas seperti persimpangan terdekat atau sama ada kereta boleh lalu. Atau teruskan tanpa nota.'), inline([[button(draft, 'skipnote', copy('Continue without a note', 'Teruskan tanpa nota'))]]));
-    await save({ ...draft, fileId, step: 'note' });
-  }
+  const rememberReport = (current) => {
+    const text = String(message?.caption || message?.text || '').trim();
+    const fileId = photoId(message) || current.fileId || '';
+    const depth = depthFromText(text) || current.depth || '';
+    const note = text && !typedLocation(text) ? text.slice(0, 300) : (current.note || '');
+    return { ...current, fileId, depth, note, observedAt: messageTime(message, now()) };
+  };
 
   if (languageChoice) {
     await telegram('answerCallbackQuery', { callback_query_id: callback.id });
     await store.setLanguage(chat.id, languageChoice);
     if (!draft || draft.step === 'done') return showHotspots();
-    if (draft.step === 'location') {
-      if (draft.pick === 'district') return askDistricts(draft, draft.page ?? 0);
-      if (draft.pick === 'search') return askSearch(draft);
-      return askStates(draft, draft.page ?? 0);
-    }
+    if (draft.step === 'location') return askPlace(draft);
+    if (draft.step === 'depth') return askDepth(draft);
     return send(copy('Language set to English. You can continue your report.', 'Bahasa Melayu dipilih. Anda boleh teruskan laporan.'));
   }
   if (command === 'language') return chooseLanguage();
@@ -126,7 +164,7 @@ export async function processTelegram(update, deps) {
     return preferred ? showHotspots() : chooseLanguage();
   }
 
-  let action = message?.text?.match(/^\/(shallow|medium|deep|unknown|now|fifteen|hour|skip|submit)(?:@\w+)?$/)?.[1];
+  let action = '';
   if (callback) {
     const [id, value] = String(callback.data ?? '').split(':');
     const matches = draft?.submissionId === id;
@@ -136,23 +174,27 @@ export async function processTelegram(update, deps) {
   }
   if (!draft) return preferred ? send(copy('Send /report to start a flood report.', 'Taip /report untuk melaporkan banjir.')) : chooseLanguage();
 
-  if (draft.step === 'location') {
-    const pageMatch = action?.match(/^g(\d+)$/);
-    if (pageMatch && draft.pick === 'district') return askDistricts(draft, Number(pageMatch[1]));
-    if (pageMatch) return askStates(draft, Number(pageMatch[1]));
-    if (action === 'back') return draft.pick === 'search' && districtsIn(draft.state).length ? askDistricts(draft) : askStates(draft);
-    const stateMatch = action?.match(/^s(\d+)$/);
-    if (stateMatch && states[Number(stateMatch[1])]) return askDistricts({ ...draft, state: states[Number(stateMatch[1])].name });
-    const districtMatch = action?.match(/^d(\d+)$/);
-    const district = districtMatch ? districtsIn(draft.state)[Number(districtMatch[1])] : null;
-    if (district) return askSearch({ ...draft, district: district.name });
-    if (action === 'use') {
-      const area = districtsIn(draft.state).find((item) => item.name === draft.district) ?? states.find((item) => item.name === draft.state);
-      if (area) return acceptLocation(draft, area.lat, area.lng, draft.district ? `${draft.district}, ${draft.state}` : draft.state);
+  if (action === 'padam' || action === 'cancel') {
+    await store.delete(chat.id);
+    return send(copy('Report cancelled. Send /report to start again.', 'Laporan dibatalkan. Taip /report untuk mula semula.'), removeKeyboard);
+  }
+
+  if (draft.step === 'location' || draft.step === 'depth' || ['time', 'photo', 'note', 'review'].includes(draft.step)) {
+    const next = message ? rememberReport(draft) : draft;
+    if (draft.step === 'depth' || (draft.depth && draft.lat != null)) {
+      const chosen = depthChoices[action] || next.depth;
+      if (chosen && next.lat != null && next.lng != null) return publish({ ...next, depth: chosen });
+      if (draft.step === 'depth') {
+        if (message?.photo?.length && !photoId(message)) return send(copy('The photo is too large. Send a smaller photo, or tap 1, 2 or 3.', 'Saiz gambar terlalu besar. Hantar gambar yang lebih kecil, atau tekan 1, 2 atau 3.'));
+        if (message) await save(next);
+        return askDepth(next);
+      }
     }
+
     const resultMatch = action?.match(/^r(\d+)$/);
     const match = resultMatch ? draft.matches?.[Number(resultMatch[1])] : null;
-    if (match) return acceptLocation(draft, match.lat, match.lng, match.name);
+    if (match) return acceptLocation(next, match.lat, match.lng, match.name);
+
     const location = message?.location ?? message?.venue?.location ?? typedLocation(message?.text);
     if (location) {
       const { latitude: lat, longitude: lng } = location;
@@ -160,56 +202,28 @@ export async function processTelegram(update, deps) {
         return send(copy('This pin is outside Malaysia. Send a different pin.', 'Pin ini di luar Malaysia. Sila hantar pin lain.'), locationKeyboard);
       }
       const venue = String(message.venue?.title ?? '').trim().slice(0, 100);
-      return acceptLocation(draft, lat, lng, venue || await placeName(lat, lng, language));
+      return acceptLocation(next, lat, lng, venue || await placeName(lat, lng, language));
     }
-    if (draft.pick === 'search' && message?.text?.trim()) {
-      let matches = await searchGazetteer(message.text, { state: draft.state, district: draft.district, limit: 8 });
-      if (!matches.length && draft.district) matches = await searchGazetteer(message.text, { state: draft.state, limit: 8 });
-      if (!matches.length) return send(copy('No matching place. Try another name, or use the district.', 'Tiada tempat sepadan. Cuba nama lain, atau guna daerah itu.'));
-      await save({ ...draft, matches });
-      await send(copy('Choose a place', 'Pilih tempat'), inline(matches.map((item, index) => [button(draft, `r${index}`, item.name)])));
+
+    if (message?.photo?.length && !photoId(message)) {
+      return send(copy('The photo is too large. Send a smaller photo, or continue with the place.', 'Saiz gambar terlalu besar. Hantar gambar yang lebih kecil, atau teruskan dengan tempat itu.'), locationKeyboard);
+    }
+
+    const query = placeQuery(message?.text || '');
+    if (query && !message?.photo?.length) {
+      const matches = await searchGazetteer(query, { limit: 8 });
+      if (!matches.length) return send(copy('No matching place. Type another name, or share your location.', 'Tiada tempat sepadan. Taip nama lain, atau kongsi lokasi anda.'), locationKeyboard);
+      if (matches.length === 1) return acceptLocation(next, matches[0].lat, matches[0].lng, matches[0].name);
+      await save({ ...next, matches, step: 'location' });
+      await send(copy('Choose a place', 'Pilih tempat'), inline(matches.map((item, index) => [button(next, `r${index}`, item.name)])));
       return;
     }
-    if (draft.pick === 'district') return askDistricts(draft, draft.page ?? 0);
-    if (draft.pick === 'search') return askSearch(draft);
-    return askStates(draft, draft.page ?? 0);
-  }
-  if (draft.step === 'depth' && own(depths, action)) {
-    await send(copy('When did you see the flooding?', 'Bila anda nampak banjir itu?'), inline([[button(draft, 'now', copy('Now', 'Sekarang'))], [button(draft, 'fifteen', copy('15 min ago', '15 minit yang lalu')), button(draft, 'hour', copy('1 h ago', '1 jam yang lalu'))]]));
-    await save({ ...draft, depth: action, step: 'time' });
-    return;
-  }
-  if (draft.step === 'time' && own(timeOptions, action)) {
-    const observedAt = now() - timeOptions[action] * 60_000;
-    if (!photos) return askNote({ ...draft, observedAt });
-    await send(copy('Send a photo if you have one. It may appear publicly with your report.', 'Jika ada, hantar sekeping gambar. Gambar boleh dipaparkan bersama laporan anda.'), inline([[button(draft, 'skip', copy('Continue without a photo', 'Teruskan tanpa gambar'))]]));
-    await save({ ...draft, observedAt, publishPhoto: true, step: 'photo' });
-    return;
-  }
-  if (draft.step === 'photo' && (action === 'skip' || message?.photo?.length)) {
-    const images = message?.photo ?? [];
-    const acceptable = images.filter((image) => !image.file_size || image.file_size <= 3 * 1024 * 1024);
-    const fileId = acceptable.at(-1)?.file_id;
-    if (images.length && !fileId) return send(copy('The photo is too large. Send a smaller photo or continue without it.', 'Saiz gambar terlalu besar. Hantar gambar yang lebih kecil atau teruskan tanpa gambar.'), inline([[button(draft, 'skip', copy('Continue without a photo', 'Teruskan tanpa gambar'))]]));
-    return askNote(draft, fileId);
-  }
-  if (draft.step === 'note' && (action === 'skipnote' || message?.text?.trim())) {
-    const note = action === 'skipnote' ? '' : message.text.trim().slice(0, 300);
-    return reviewReport({ ...draft, note }, draft.fileId);
-  }
-  if (draft.step === 'review' && action === 'submit') {
-    const { lat, lng, place, depth, observedAt, submissionId, attachmentKey, fileId, note } = draft;
-    const receipt = draft.receipt ?? await submit({ lat, lng, place, depth, observedAt, submissionId, attachmentKey, note: note || '', kind: 'flood', method: 'pin', source: 'telegram' });
-    await save({ ...draft, receipt });
-    let photoFailed = false;
-    if (fileId) {
-      try { await photo(fileId, receipt, attachmentKey, draft.publishPhoto === true); }
-      catch { photoFailed = true; }
+
+    if (message?.photo?.length || message?.caption) {
+      await save({ ...next, step: 'location' });
+      return send(copy('Photo saved. Now send your location, or type the place name.', 'Gambar disimpan. Sekarang hantar lokasi anda, atau taip nama tempat.'), locationKeyboard);
     }
-    await send(`${copy('Report published. It is now on the map.', 'Laporan diterbitkan. Ia kini ada pada peta.')}\n\n${copy('Reference number', 'Nombor rujukan')} ${receipt}${photoFailed ? `\n\n${copy('The report was saved. The photo could not be attached.', 'Laporan sudah disimpan. Gambar tidak dapat dilampirkan.')}` : ''}`, mapLink);
-    // Keep a receipt-only draft briefly so a repeated button cannot create another observation.
-    await save({ submissionId, receipt, step: 'done' });
-    return;
   }
-  if (!action) return send(copy('Use the buttons in the previous message, or send /cancel.', 'Gunakan butang dalam mesej sebelum ini, atau taip /cancel.'));
+
+  return send(copy('Send your location, type the place name, or send /cancel.', 'Hantar lokasi anda, taip nama tempat, atau taip /cancel.'), locationKeyboard);
 }
