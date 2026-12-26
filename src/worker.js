@@ -1,6 +1,13 @@
 import { isMalaysiaLocation } from '../public/malaysia.mjs';
 import { searchGazetteer } from './gazetteer.mjs';
 import { placeName } from './place-name.mjs';
+import { publishAlerts } from './area-alerts.mjs';
+import { publishChannel } from './telegram-channel.mjs';
+
+async function publishTelegram(env) {
+  await publishChannel(env);
+  await publishAlerts(env);
+}
 
 const sixHours = 6 * 60 * 60 * 1000;
 const month = 30 * 24 * 60 * 60 * 1000;
@@ -154,7 +161,8 @@ async function list(url, db) {
   return json({ incidents: results });
 }
 
-async function submit(request, db) {
+async function submit(request, env) {
+  const db = env.DB;
   const input = await readJson(request);
   if (!uuid.test(input.submissionId) || !/^[a-f0-9]{64}$/i.test(input.attachmentKey)) throw new HttpError(422, 'Refresh the form and try again.');
   if (!isMalaysiaLocation(input.lat, input.lng)) throw new HttpError(422, 'Place the pin within Malaysia.');
@@ -171,16 +179,18 @@ async function submit(request, db) {
   const method = input.method === 'gps' ? 'gps' : 'pin';
   const accuracy = method === 'gps' && Number.isFinite(input.accuracy) && input.accuracy >= 0 ? Math.round(input.accuracy) : null;
   const source = ['whatsapp', 'telegram', 'threads', 'partner'].includes(input.source) ? input.source : 'web';
+  const photoExpected = input.photoExpected === true ? 1 : 0;
   const payloadHash = await sha(JSON.stringify([target, kind, input.lat, input.lng, place, depth, note, method, accuracy, source, observedAt]));
   const attachmentHash = await sha(input.attachmentKey);
   if (target && !await db.prepare("SELECT id FROM incidents WHERE id=? AND status!='hidden'").bind(target).first()) throw new HttpError(404, 'This incident is unavailable.');
-  await db.prepare(`INSERT INTO observations (id,submission_id,payload_hash,attachment_hash,incident_id,kind,lat,lng,place,depth,note,method,accuracy,source,observed_at,received_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(submission_id) DO NOTHING`)
-    .bind(crypto.randomUUID(), input.submissionId, payloadHash, attachmentHash, target, kind, input.lat, input.lng, place, depth, note, method, accuracy, source, observedAt, now).run();
+  await db.prepare(`INSERT INTO observations (id,submission_id,payload_hash,attachment_hash,incident_id,kind,lat,lng,place,depth,note,method,accuracy,source,observed_at,received_at,photo_expected)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(submission_id) DO NOTHING`)
+    .bind(crypto.randomUUID(), input.submissionId, payloadHash, attachmentHash, target, kind, input.lat, input.lng, place, depth, note, method, accuracy, source, observedAt, now, photoExpected).run();
   const record = await db.prepare('SELECT * FROM observations WHERE submission_id=?').bind(input.submissionId).first();
   if (record.payload_hash !== payloadHash || record.attachment_hash !== attachmentHash) throw new HttpError(409, 'A different report already used this receipt.');
   await publishObservation(db, record);
   const published = await db.prepare('SELECT incident_id FROM observations WHERE id=?').bind(record.id).first();
+  await publishTelegram(env);
   return json({ receipt: record.id, incidentId: published?.incident_id || target }, 201);
 }
 
@@ -215,6 +225,7 @@ async function attach(request, env, id) {
   const image = cleanPhoto(await readBytes(request, photoLimit));
   await env.BUCKET.put(`publishable-${id}`, image, { httpMetadata: { contentType: 'image/jpeg' } });
   await env.DB.prepare("UPDATE observations SET photo=2 WHERE id=? AND status IN ('pending','accepted')").bind(id).run();
+  await publishTelegram(env);
   return json({ uploaded: true });
 }
 
@@ -274,17 +285,21 @@ export default {
         const hotspots = await env.DB.prepare('SELECT slug, name, landmark, area_id, lat, lng, aliases, sort_order FROM hotspots WHERE active = true ORDER BY sort_order, name').all();
         return json({ areas: areas.results, hotspots: hotspots.results });
       }
-      if (pathname === '/api/incidents' && method === 'GET') return await list(url, env.DB);
+      if (pathname === '/api/incidents' && method === 'GET') {
+        await publishTelegram(env);
+        return await list(url, env.DB);
+      }
       if (pathname === '/api/official-context' && method === 'GET') return await official();
       if (pathname === '/api/news' && method === 'GET') {
         try {
+          await publishTelegram(env);
           const { results } = await env.DB.prepare('SELECT id, source, source_url, title, summary, places, published_at, image_url, kind FROM news_items ORDER BY published_at DESC LIMIT 8').all();
           return json({ items: results });
         } catch {
           return json({ items: [] });
         }
       }
-      if (pathname === '/api/reports' && method === 'POST') return await submit(request, env.DB);
+      if (pathname === '/api/reports' && method === 'POST') return await submit(request, env);
       const upload = pathname.match(/^\/api\/reports\/([a-f0-9-]{36})\/attachment$/);
       if (upload && method === 'POST') return await attach(request, env, upload[1]);
       const publicPhoto = pathname.match(/^\/api\/incident-photos\/([a-f0-9-]{36})$/);

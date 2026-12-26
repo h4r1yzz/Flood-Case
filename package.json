@@ -10,7 +10,7 @@
     "dev": "next dev --webpack --hostname 127.0.0.1 --port 4317",
     "build": "next build --webpack",
     "telegram": "node --env-file-if-exists=.env.local scripts/telegram.mjs",
-    "check": "node --check src/worker.js && node --check public/app.js && node --check scripts/telegram.mjs && node --check src/telegram.mjs && node --check src/gazetteer.mjs && node --check src/place-name.mjs && node --check public/places.mjs",
+    "check": "node --check src/worker.js && node --check public/app.js && node --check scripts/telegram.mjs && node --check src/telegram.mjs && node --check src/telegram-channel.mjs && node --check src/area-alerts.mjs && node --check src/gazetteer.mjs && node --check src/place-name.mjs && node --check public/places.mjs && node --check public/hotspots.js",
     "dev:supabase": "next dev --webpack --hostname 127.0.0.1 --port 4317",
     "start": "next start --hostname 127.0.0.1 --port 4317"
   },

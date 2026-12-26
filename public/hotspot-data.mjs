@@ -44,7 +44,7 @@ function matchScore(incident, hotspot) {
   return distance <= 1.1 ? 10 - distance : 0;
 }
 
-function bestHotspot(incident, hotspots) {
+export function bestHotspot(incident, hotspots) {
   let chosen = null;
   let score = 0;
   for (const hotspot of hotspots) {

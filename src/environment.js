@@ -19,6 +19,21 @@ export async function createEnvironment() {
   if (sqlite && !sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='incidents'").get()) {
     sqlite.exec(await readFile(resolve('drizzle/0000_flood_reporting.sql'), 'utf8'));
   }
+  if (sqlite?.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='observations'").get()) {
+    const columns = sqlite.prepare('PRAGMA table_info(observations)').all().map((column) => column.name);
+    if (!columns.includes('photo_expected')) sqlite.exec('ALTER TABLE observations ADD COLUMN photo_expected INTEGER NOT NULL DEFAULT 0');
+    if (!columns.includes('channel_posted_at')) sqlite.exec('ALTER TABLE observations ADD COLUMN channel_posted_at INTEGER');
+    if (!columns.includes('alert_sent_at')) sqlite.exec('ALTER TABLE observations ADD COLUMN alert_sent_at INTEGER');
+  }
+  sqlite?.exec(`CREATE TABLE IF NOT EXISTS telegram_alerts (
+    chat_id INTEGER NOT NULL, area_slug TEXT NOT NULL, area_name TEXT NOT NULL,
+    language TEXT NOT NULL DEFAULT 'en', created_at INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, area_slug)
+  );`);
+  if (sqlite?.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='news_items'").get()) {
+    const newsColumns = sqlite.prepare('PRAGMA table_info(news_items)').all().map((column) => column.name);
+    if (!newsColumns.includes('alert_sent_at')) sqlite.exec('ALTER TABLE news_items ADD COLUMN alert_sent_at INTEGER');
+  }
 
   function statement(sql, values = []) {
     return {

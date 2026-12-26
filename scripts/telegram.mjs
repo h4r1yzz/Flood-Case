@@ -97,7 +97,8 @@ async function main() {
   const db = new DatabaseSync(join(directory, `telegram-${bot.id}.sqlite`));
   db.exec(`CREATE TABLE IF NOT EXISTS drafts (chat TEXT PRIMARY KEY, data TEXT NOT NULL, updated INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS language_preferences (chat TEXT PRIMARY KEY, language TEXT NOT NULL CHECK(language IN ('en','ms')));
-    CREATE TABLE IF NOT EXISTS position (id INTEGER PRIMARY KEY CHECK(id=1), offset INTEGER NOT NULL, updated INTEGER NOT NULL);`);
+    CREATE TABLE IF NOT EXISTS position (id INTEGER PRIMARY KEY CHECK(id=1), offset INTEGER NOT NULL, updated INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS alerts (chat INTEGER NOT NULL, slug TEXT NOT NULL, name TEXT NOT NULL, language TEXT NOT NULL, PRIMARY KEY (chat, slug));`);
   const chatKey = (id) => createHmac('sha256', token).update(String(id)).digest('hex');
   const store = {
     get: (id, now) => {
@@ -108,9 +109,22 @@ async function main() {
     delete: (id) => db.prepare('DELETE FROM drafts WHERE chat=?').run(chatKey(id)),
     getLanguage: (id) => db.prepare('SELECT language FROM language_preferences WHERE chat=?').get(chatKey(id))?.language,
     setLanguage: (id, language) => db.prepare('INSERT OR REPLACE INTO language_preferences VALUES(?,?)').run(chatKey(id), language),
+    subscribe: (id, slug, name, language) => db.prepare('INSERT OR REPLACE INTO alerts VALUES(?,?,?,?)').run(id, slug, name, language),
+    listAlerts: (id) => db.prepare('SELECT slug AS area_slug, name AS area_name FROM alerts WHERE chat=? ORDER BY name').all(id),
+    unsubscribe: (id, slug) => db.prepare('DELETE FROM alerts WHERE chat=? AND slug=?').run(id, slug),
+    clearAlerts: (id) => db.prepare('DELETE FROM alerts WHERE chat=?').run(id),
+  };
+  const loadAlertArea = async (slug) => {
+    const coverage = await request(new URL('/api/hotspots', site), { headers });
+    if (coverage.ok) {
+      const hotspot = ((await coverage.json()).hotspots || []).find((item) => item.slug === slug);
+      if (hotspot) return { slug: hotspot.slug, name: hotspot.name };
+    }
+    const incident = await loadHotspot(slug);
+    return incident ? { slug, name: incident.place } : null;
   };
   const loadDepthGuide = async () => new Uint8Array(await readFile(new URL('../public/depth-guide.png', import.meta.url)));
-  const deps = { telegram, sendPhoto, store, submit, photo, website: map.href, loadHotspots, loadHotspot, loadPhoto, loadDepthGuide };
+  const deps = { telegram, sendPhoto, store, submit, photo, website: map.href, loadHotspots, loadHotspot, loadPhoto, loadDepthGuide, loadAlertArea };
   console.log(`Telegram reporting active at https://t.me/${bot.username}?start=report`);
   let offset = db.prepare('SELECT offset FROM position WHERE id=1 AND updated>=?').get(Date.now() - 6 * 86400_000)?.offset;
   try {

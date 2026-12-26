@@ -4,7 +4,9 @@ let coverage = { hotspots: [] };
 
 const sixHours = 6 * 60 * 60_000;
 const timeZone = 'Asia/Kuala_Lumpur';
-const notifyUrl = 'https://t.me/BanjirShahAlamBot';
+function notifyHref(spot) {
+  return `https://t.me/BanjirShahAlamBot?start=notify_${encodeURIComponent(spot.slug)}`;
+}
 
 function pref(key, value) {
   try {
@@ -173,7 +175,7 @@ function cardActions(spot, featured) {
   const detail = `/hotspots/${spot.slug}`;
   const map = mapHref(spot);
   if (featured) {
-    return `<a href="${detail}">${tr('Details', 'Butiran')} ›</a><a href="${notifyUrl}" target="_blank" rel="noopener noreferrer">${tr('Notify me', 'Maklumkan saya')} ›</a>`;
+    return `<a href="${detail}">${tr('Details', 'Butiran')} ›</a><a href="${notifyHref(spot)}" target="_blank" rel="noopener noreferrer">${tr('Notify me', 'Maklumkan saya')} ›</a>`;
   }
   if (!spot.latest) {
     return `<a href="${detail}">${tr('Watch', 'Pantau')} ›</a><a href="${map}">${tr('See on map', 'Lihat pada peta')} ›</a>`;
@@ -335,7 +337,7 @@ function renderSpot() {
       <div class="spot-summary">${gaugeBlock}<p><strong>${count}</strong><span>${tr(count === 1 ? 'report' : 'reports', 'laporan')}</span></p></div>
       <p class="spot-links"><a href="/map?view=history&place=${encodeURIComponent(spot.title)}&lat=${spot.lat}&lng=${spot.lng}">${tr('Flood history', 'Sejarah banjir')} ›</a><a href="https://publicinfobanjir.water.gov.my/" target="_blank" rel="noopener noreferrer">${tr("What's being done", 'Tindakan yang diambil')} ›</a></p>
     </header>
-    <div class="notify-banner"><span>${tr('Get a Telegram alert for this area.', 'Dapatkan makluman Telegram untuk kawasan ini.')}</span><a class="button primary" href="${notifyUrl}" target="_blank" rel="noopener noreferrer">${tr('Notify me', 'Maklumkan saya')}</a></div>
+    <div class="notify-banner"><span>${tr('Get a Telegram alert for this area.', 'Dapatkan makluman Telegram untuk kawasan ini.')}</span><a class="button primary" href="${notifyHref(spot)}" target="_blank" rel="noopener noreferrer">${tr('Notify me', 'Maklumkan saya')}</a></div>
     <section class="timeline">
       <h2>${tr('Reports · newest first', 'Laporan · terbaharu dahulu')}</h2>
       <div class="timeline-filters" role="tablist">

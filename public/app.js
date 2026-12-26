@@ -513,7 +513,7 @@ function openReport(kind='flood', incident=null) {
     button.disabled = true;
     const file = $('photo')?.files[0];
     try {
-      const saved = await post('/api/reports', { ...values,...receipt });
+      const saved = await post('/api/reports', { ...values,...receipt, photoExpected: Boolean(file) });
       let photoFailed = false;
       if (file) {
         try { await uploadPhoto(file,saved.receipt,receipt.attachmentKey); }

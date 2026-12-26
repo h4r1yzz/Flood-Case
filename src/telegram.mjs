@@ -44,7 +44,7 @@ function photoId(message) {
 }
 
 export async function processTelegram(update, deps) {
-  const { telegram, sendPhoto, store, submit, photo, website, now = Date.now, loadHotspots, loadHotspot, loadPhoto, loadDepthGuide } = deps;
+  const { telegram, sendPhoto, store, submit, photo, website, now = Date.now, loadHotspots, loadHotspot, loadPhoto, loadDepthGuide, loadAlertArea } = deps;
   const message = update.message;
   const callback = update.callback_query;
   const chat = (message ?? callback?.message)?.chat;
@@ -53,8 +53,9 @@ export async function processTelegram(update, deps) {
   const save = (value) => store.save(chat.id, value, now());
   const send = (text, reply_markup) => telegram('sendMessage', { chat_id: chat.id, text, reply_markup });
   const inline = (rows) => ({ inline_keyboard: rows });
-  const command = message?.text?.match(/^\/(start|report|cancel|map|language|hotspots)(?:@\w+)?(?:\s|$)/)?.[1];
+  const command = message?.text?.match(/^\/(start|report|cancel|map|language|hotspots|alerts|stop)(?:@\w+)?(?:\s|$)/)?.[1];
   const startPayload = command === 'start' ? message.text.trim().split(/\s+/)[1] : '';
+  const notifySlug = startPayload?.match(/^notify_([a-z0-9-]{1,57})$/)?.[1] || '';
   const showHotspots = async (page = 0) => {
     if (!loadHotspots) return send(copy('Malaysia flood map', 'Peta banjir Malaysia'), mapLink);
     return sendHotspotList({ telegram, sendPhoto, chatId: chat.id, copy, language, website, now: now(), loadHotspots, loadPhoto, page });
@@ -111,7 +112,7 @@ export async function processTelegram(update, deps) {
     const receipt = next.receipt ?? await submit({
       lat: next.lat, lng: next.lng, place: next.place, depth: next.depth || 'unknown', observedAt,
       submissionId: next.submissionId, attachmentKey: next.attachmentKey, note: next.note || '',
-      kind: 'flood', method: 'pin', source: 'telegram',
+      kind: 'flood', method: 'pin', source: 'telegram', photoExpected: Boolean(next.fileId),
     });
     await save({ ...next, receipt, step: 'done' });
     let photoFailed = false;
@@ -129,6 +130,43 @@ export async function processTelegram(update, deps) {
     return askDepth(ready);
   };
 
+  const stopButton = (slug, name) => inline([[{
+    text: copy(`Stop alerts for ${name}`, `Henti makluman untuk ${name}`),
+    callback_data: `as:${slug}`,
+  }]]);
+
+  const confirmNotify = async (area) => {
+    if (!store.subscribe) return send(copy('Area alerts are unavailable right now.', 'Makluman kawasan tidak tersedia sekarang.'));
+    await store.subscribe(chat.id, area.slug, area.name, language);
+    await store.delete(chat.id);
+    return send(copy(
+      `Alerts are on for ${area.name}. You will get a private Telegram message when a new report or official news appears for this area.\n\nSend /alerts to see your areas, or /stop to turn them all off.`,
+      `Makluman dihidupkan untuk ${area.name}. Anda akan menerima mesej Telegram peribadi apabila laporan baharu atau berita rasmi muncul untuk kawasan ini.\n\nTaip /alerts untuk lihat kawasan anda, atau /stop untuk hentikan semua.`,
+    ), stopButton(area.slug, area.name));
+  };
+
+  const beginNotify = async (slug) => {
+    if (!loadAlertArea) return send(copy('Area alerts are unavailable right now.', 'Makluman kawasan tidak tersedia sekarang.'));
+    const area = await loadAlertArea(slug);
+    if (!area) return send(copy('That area is unavailable. Open Notify me from a hotspot page.', 'Kawasan itu tidak tersedia. Buka Maklumkan saya dari halaman kawasan tumpuan.'));
+    if (!preferred) {
+      await save({ step: 'notify', slug: area.slug, name: area.name });
+      return chooseLanguage();
+    }
+    return confirmNotify(area);
+  };
+
+  const listAlerts = async () => {
+    if (!store.listAlerts) return send(copy('Area alerts are unavailable right now.', 'Makluman kawasan tidak tersedia sekarang.'));
+    const rows = await store.listAlerts(chat.id);
+    if (!rows.length) return send(copy('You have no area alerts. Open Notify me on a hotspot page.', 'Anda tiada makluman kawasan. Buka Maklumkan saya pada halaman kawasan tumpuan.'));
+    const lines = [copy('Your area alerts:', 'Makluman kawasan anda:'), ...rows.map((row) => `• ${row.area_name}`)];
+    return send(lines.join('\n'), inline(rows.map((row) => [{
+      text: copy(`Stop ${row.area_name}`, `Henti ${row.area_name}`),
+      callback_data: `as:${row.area_slug}`,
+    }])));
+  };
+
   const rememberReport = (current) => {
     const text = String(message?.caption || message?.text || '').trim();
     const fileId = photoId(message) || current.fileId || '';
@@ -140,6 +178,7 @@ export async function processTelegram(update, deps) {
   if (languageChoice) {
     await telegram('answerCallbackQuery', { callback_query_id: callback.id });
     await store.setLanguage(chat.id, languageChoice);
+    if (draft?.step === 'notify') return confirmNotify({ slug: draft.slug, name: draft.name });
     if (!draft || draft.step === 'done') return showHotspots();
     if (draft.step === 'location') return askPlace(draft);
     if (draft.step === 'depth') return askDepth(draft);
@@ -148,6 +187,18 @@ export async function processTelegram(update, deps) {
   if (command === 'language') return chooseLanguage();
   if (command === 'map') return send(copy('Malaysia flood map', 'Peta banjir Malaysia'), mapLink);
   if (command === 'hotspots') return preferred || languageChoice ? showHotspots() : chooseLanguage();
+  if (command === 'alerts') return preferred ? listAlerts() : chooseLanguage();
+  if (command === 'stop') {
+    if (!store.clearAlerts) return send(copy('Area alerts are unavailable right now.', 'Makluman kawasan tidak tersedia sekarang.'));
+    await store.clearAlerts(chat.id);
+    return send(copy('Area alerts are off. Open Notify me on a hotspot page to turn one back on.', 'Makluman kawasan dimatikan. Buka Maklumkan saya pada halaman kawasan tumpuan untuk hidupkan semula.'));
+  }
+  const alertAction = callback?.data?.match(/^as:([a-z0-9-]{1,57})$/);
+  if (alertAction) {
+    await telegram('answerCallbackQuery', { callback_query_id: callback.id });
+    if (store.unsubscribe) await store.unsubscribe(chat.id, alertAction[1]);
+    return send(copy('Alerts stopped for that area.', 'Makluman untuk kawasan itu dihentikan.'));
+  }
   const hotspotAction = callback?.data?.match(/^hs:(list|detail|report)(?::(.+))?$/);
   if (hotspotAction) {
     await telegram('answerCallbackQuery', { callback_query_id: callback.id });
@@ -163,9 +214,11 @@ export async function processTelegram(update, deps) {
   if (command === 'report' || (command === 'start' && startPayload === 'report')) {
     return preferred ? startReport() : chooseLanguage();
   }
+  if (command === 'start' && notifySlug) return beginNotify(notifySlug);
   if (command === 'start') {
     return preferred ? showHotspots() : chooseLanguage();
   }
+  if (draft?.step === 'notify') return preferred ? confirmNotify({ slug: draft.slug, name: draft.name }) : chooseLanguage();
 
   let action = '';
   if (callback) {

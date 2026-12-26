@@ -3,6 +3,7 @@ import { downloadTelegramPhoto } from '../../../src/telegram-photo.mjs';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { postgresDatabase } from '../../../scripts/postgres.mjs';
+import { loadAlertArea } from '../../../src/area-alerts.mjs';
 import { processTelegram } from '../../../src/telegram.mjs';
 import service from '../../../src/worker.js';
 
@@ -43,6 +44,20 @@ export async function POST(request) {
     },
     delete(chat) {
       return query('UPDATE telegram_state SET draft=NULL,updated_at=NULL WHERE chat_key=?', key(chat)).run();
+    },
+    subscribe(chat, slug, name, language) {
+      return query(`INSERT INTO telegram_alerts (chat_id,area_slug,area_name,language,created_at)
+        VALUES (?,?,?,?,?) ON CONFLICT (chat_id, area_slug) DO UPDATE SET area_name=excluded.area_name, language=excluded.language`,
+      chat, slug, name, language, Date.now()).run();
+    },
+    async listAlerts(chat) {
+      return (await query('SELECT area_slug, area_name FROM telegram_alerts WHERE chat_id=? ORDER BY area_name', chat).all()).results;
+    },
+    unsubscribe(chat, slug) {
+      return query('DELETE FROM telegram_alerts WHERE chat_id=? AND area_slug=?', chat, slug).run();
+    },
+    clearAlerts(chat) {
+      return query('DELETE FROM telegram_alerts WHERE chat_id=?', chat).run();
     },
   };
 
@@ -122,7 +137,7 @@ export async function POST(request) {
   try {
     await processTelegram(await request.json(), {
       telegram, sendPhoto, store, submit, photo, website, photos: Boolean(bucket),
-      loadHotspots: incidentList, loadHotspot, loadPhoto,
+      loadHotspots: incidentList, loadHotspot, loadPhoto, loadAlertArea: (slug) => loadAlertArea(db, slug),
       loadDepthGuide: async () => {
         try {
           const response = await fetch(`${website}/depth-guide.png`, { signal: AbortSignal.timeout(8000) });
